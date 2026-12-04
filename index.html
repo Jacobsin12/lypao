@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Cascada ASCII — Ramo de Tulipanes y Lirios en Jarrón</title>
+  <title>Cascada ASCII — Ramo de Tulipanes y Lirios en Macetas Evolutivas</title>
   <style>
     * {
       box-sizing: border-box;
@@ -68,7 +68,7 @@
       let cBuf = new Uint8Array(0);
       let flashBuf = new Float32Array(0);
 
-      // Interactive camera (continuous 360° spin + drag to rotate & reverse spin + wheel/pinch zoom)
+      // Interactive camera (continuous 360° spin + drag to rotate & change direction + wheel/pinch zoom)
       const cam = {
         yaw: 0.14,
         targetYaw: 0.14,
@@ -76,8 +76,8 @@
         targetPitch: 0.15,
         zoom: 1.0,
         targetZoom: 1.0,
-        spinDir: 1,       // +1 or -1 (changes smoothly when dragging left/right or pressing Space / arrows)
-        spinSpeed: 0.34,  // rad/s continuous turntable rotation
+        spinDir: 1,
+        spinSpeed: 0.30,
         dragging: false,
         lastX: 0,
         lastY: 0,
@@ -93,13 +93,16 @@
       let simTime = 0;
       let buildTime = 0;
 
-      // Smoothed waterfall impact point so the stream glides organically between flowers
       let smoothImpactX = 0;
       let smoothImpactY = 0;
       let impactInit = false;
 
       function clamp(v, a, b) {
         return v < a ? a : v > b ? b : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
       }
 
       function smoothstep(e0, e1, x) {
@@ -159,19 +162,19 @@
       }
 
       // -------------------------------------------------------------
-      // CURVED STEM INTO VASE NECK
+      // CURVED STEM INTO POT/VASE NECK
       // -------------------------------------------------------------
       function appendVaseStem(verts, headX, headY, headZ, neckX, neckZ, baseX, baseZ, radius, detail) {
         const neckY = -1.04;
-        const baseY = -2.42;
-        const steps = Math.round(38 * detail);
-        const radSteps = Math.round(9 * detail);
+        const baseY = -1.88;
+        const steps = Math.round(34 * detail);
+        const radSteps = Math.round(8 * detail);
 
         for (let i = 0; i <= steps; i++) {
           const t = i / steps;
           let cx, cy, cz;
-          if (t < 0.66) {
-            const u = t / 0.66;
+          if (t < 0.68) {
+            const u = t / 0.68;
             const ctrlX = headX * 0.60 + neckX * 0.40;
             const ctrlY = headY * 0.44 + neckY * 0.56;
             const ctrlZ = headZ * 0.60 + neckZ * 0.40;
@@ -180,7 +183,7 @@
             cy = omt * omt * headY + 2 * omt * u * ctrlY + u * u * neckY;
             cz = omt * omt * headZ + 2 * omt * u * ctrlZ + u * u * neckZ;
           } else {
-            const u = (t - 0.66) / 0.34;
+            const u = (t - 0.68) / 0.32;
             cx = neckX + (baseX - neckX) * u;
             cy = neckY + (baseY - neckY) * u;
             cz = neckZ + (baseZ - neckZ) * u;
@@ -212,76 +215,162 @@
       }
 
       // -------------------------------------------------------------
-      // DYNAMIC 3D CRYSTAL / CERAMIC VASE (scales with flower count!)
+      // 4 EVOLVING POT / VASE STYLES (Morph smoothly as flowers grow!)
+      // Type 0 (3-5 flowers):  Small Classic Terracotta Clay Pot
+      // Type 1 (6-8 flowers):  Medium Jade-Turquoise Ceramic Vase
+      // Type 2 (9-11 flowers): Large Fluted Marble & Gold Classical Urn
+      // Type 3 (12-13 flowers): Grand Royal Sapphire-Amethyst Amphora
       // -------------------------------------------------------------
       const VASE_ANCHOR_Y = -0.96;
+      const VASE_Y_MIN = -2.86;
+      const VASE_Y_MAX = -0.90;
 
-      function buildVase(detail = 1.0) {
-        const verts = [];
-        const yMin = -2.82;
-        const yMax = -0.90;
-        const ySteps = Math.round(58 * detail);
-        const aSteps = Math.round(64 * detail);
-
-        function vaseRadius(u) {
-          const base = 0.56;
-          const belly = 0.62 * Math.sin(Math.pow(clamp(u / 0.72, 0, 1), 0.78) * Math.PI);
-          const neckPinch = -0.14 * Math.exp(-Math.pow((u - 0.80) / 0.11, 2));
-          const rimFlare = 0.24 * Math.pow(Math.max(0, (u - 0.76) / 0.24), 2.0);
-          return base + belly + neckPinch + rimFlare;
+      function samplePotProfile(typeIdx, u, a) {
+        if (typeIdx === 0) {
+          // 1. Classic Terracotta Clay Pot (tapered body + bold rolled collar rim)
+          let r = 0.40 + 0.30 * u;
+          if (u > 0.78) {
+            r += 0.12 * smoothstep(0.78, 0.86, u);
+          }
+          // Subtle terracotta lathe rings
+          r += 0.008 * Math.sin(u * 42);
+          let col = mixColor([198, 94, 58], [250, 154, 104], smoothstep(0.05, 0.82, u));
+          // Slightly warmer highlight on the top collar rim
+          if (u > 0.78) {
+            col = mixColor(col, [255, 188, 138], 0.45);
+          }
+          // Subtle dark groove just under the collar
+          const groove = Math.exp(-Math.pow((u - 0.78) / 0.024, 2));
+          col = mixColor(col, [105, 38, 22], groove * 0.65);
+          return { r, col, specPow: 14, specInt: 0.34, rimTint: [240, 155, 110] };
         }
 
+        if (typeIdx === 1) {
+          // 2. Jade-Turquoise Ceramic Vase (rounded belly + slender neck + flared lip)
+          const belly = 0.56 * Math.sin(Math.pow(clamp(u / 0.74, 0, 1), 0.80) * Math.PI);
+          const neckPinch = -0.10 * Math.exp(-Math.pow((u - 0.82) / 0.11, 2));
+          const flare = 0.22 * Math.pow(Math.max(0, (u - 0.78) / 0.22), 2.0);
+          const r = 0.52 + belly + neckPinch + flare + 0.014 * Math.sin(a * 12) * Math.sin(u * Math.PI);
+
+          let col = mixColor([26, 116, 126], [88, 218, 212], smoothstep(0.06, 0.76, u));
+          // Waterline & delicate gold band at neck
+          col = mixColor(col, [185, 252, 248], Math.exp(-Math.pow((u - 0.52) / 0.035, 2)) * 0.48);
+          col = mixColor(col, [248, 212, 118], Math.exp(-Math.pow((u - 0.82) / 0.022, 2)) * 0.72);
+          col = mixColor(col, [235, 255, 252], smoothstep(0.92, 1.0, u) * 0.55);
+          return { r, col, specPow: 28, specInt: 0.72, rimTint: [95, 225, 225] };
+        }
+
+        if (typeIdx === 2) {
+          // 3. Fluted Ivory-Marble & Gold Classical Pedestal Urn
+          let r;
+          if (u < 0.14) {
+            // Broad pedestal base
+            r = 0.68 - 0.28 * smoothstep(0.0, 0.14, u);
+          } else if (u < 0.30) {
+            // Sculpted slender stem/foot
+            const t = (u - 0.14) / 0.16;
+            r = 0.36 + 0.06 * Math.sin(t * Math.PI);
+          } else {
+            // Grand sweeping goblet chalice with deep classical flutes
+            const t = (u - 0.30) / 0.70;
+            const cup = 0.42 + 0.52 * Math.sin(Math.pow(t, 0.65) * Math.PI * 0.72);
+            const lip = 0.18 * Math.pow(Math.max(0, (t - 0.76) / 0.24), 1.8);
+            const flute = 0.042 * Math.sin(a * 18) * Math.sin(t * Math.PI);
+            r = cup + lip + flute;
+          }
+
+          let col = mixColor([148, 158, 178], [244, 238, 226], smoothstep(0.05, 0.85, u));
+          // Gold filigree bands at pedestal collar, waist, and upper lip
+          const gold1 = Math.exp(-Math.pow((u - 0.14) / 0.022, 2));
+          const gold2 = Math.exp(-Math.pow((u - 0.32) / 0.022, 2));
+          const gold3 = smoothstep(0.92, 1.0, u);
+          const goldAmt = clamp(gold1 * 0.78 + gold2 * 0.78 + gold3 * 0.85, 0, 0.9);
+          col = mixColor(col, [252, 208, 96], goldAmt);
+          return { r, col, specPow: 26, specInt: 0.68, rimTint: [250, 228, 175] };
+        }
+
+        // 4. Grand Royal Sapphire-Amethyst Crystal Amphora with Twin Gold Filigree
+        const basePed = 0.58 - 0.08 * smoothstep(0.0, 0.12, u);
+        const swell = 0.68 * Math.sin(Math.pow(clamp((u - 0.05) / 0.74, 0, 1), 0.72) * Math.PI);
+        const neck = -0.16 * Math.exp(-Math.pow((u - 0.82) / 0.10, 2));
+        const crown = 0.30 * Math.pow(Math.max(0, (u - 0.78) / 0.22), 1.9);
+        const crystalRib = 0.028 * Math.sin(a * 20) * Math.sin(u * Math.PI);
+        const r = basePed + swell + neck + crown + crystalRib;
+
+        let col = mixColor([44, 68, 172], [148, 96, 238], smoothstep(0.08, 0.65, u));
+        col = mixColor(col, [118, 224, 255], smoothstep(0.58, 0.92, u) * 0.55);
+        // Twin royal gold bands + sparkling crystal reflections
+        const band1 = Math.exp(-Math.pow((u - 0.48) / 0.022, 2));
+        const band2 = Math.exp(-Math.pow((u - 0.82) / 0.022, 2));
+        const rimGold = smoothstep(0.93, 1.0, u);
+        col = mixColor(col, [255, 216, 108], clamp(band1 * 0.72 + band2 * 0.82 + rimGold * 0.75, 0, 0.9));
+        return { r, col, specPow: 38, specInt: 0.92, rimTint: [155, 215, 255] };
+      }
+
+      // Prebuild the 4 pot meshes on an identical vertex topology so we can morph smoothly in real time!
+      const POT_Y_STEPS = 50;
+      const POT_A_STEPS = 56;
+      const POT_DISC_RINGS = 7;
+      const POT_DISC_ANGLES = 28;
+
+      function buildPotTemplate(typeIdx) {
+        const verts = [];
         const eps = 0.008;
-        for (let iy = 0; iy <= ySteps; iy++) {
-          const u = iy / ySteps;
-          const y = yMin + (yMax - yMin) * u;
-          const r0 = vaseRadius(u);
-          const r1 = vaseRadius(Math.min(1, u + eps));
-          const drdy = (r1 - r0) / ((yMax - yMin) * eps);
 
-          for (let ia = 0; ia < aSteps; ia++) {
-            const a = (ia / aSteps) * Math.PI * 2;
+        for (let iy = 0; iy <= POT_Y_STEPS; iy++) {
+          const u = iy / POT_Y_STEPS;
+          const y = VASE_Y_MIN + (VASE_Y_MAX - VASE_Y_MIN) * u;
+          for (let ia = 0; ia < POT_A_STEPS; ia++) {
+            const a = (ia / POT_A_STEPS) * Math.PI * 2;
             const ca = Math.cos(a), sa = Math.sin(a);
-            const flute = 0.024 * Math.sin(a * 16) * Math.sin(u * Math.PI);
-            const r = r0 + flute;
+            const s0 = samplePotProfile(typeIdx, u, a);
+            const s1 = samplePotProfile(typeIdx, Math.min(1, u + eps), a);
+            const drdy = (s1.r - s0.r) / ((VASE_Y_MAX - VASE_Y_MIN) * eps);
             const n = normalize3(ca, -drdy * 0.72, sa);
-
-            let col = mixColor([36, 98, 138], [88, 188, 218], smoothstep(0.08, 0.78, u));
-            col = mixColor(col, [188, 145, 205], smoothstep(0.66, 0.96, u) * 0.32);
-            col = mixColor(col, [170, 245, 255], Math.exp(-Math.pow((u - 0.54) / 0.032, 2)) * 0.55);
-            col = mixColor(col, [232, 248, 255], smoothstep(0.92, 1.0, u) * 0.65);
-            col = mixColor(col, [248, 212, 122], Math.exp(-Math.pow((u - 0.79) / 0.022, 2)) * 0.62);
-
-            const ao = 0.62 + 0.38 * smoothstep(0.0, 0.25, u);
-            const px = r * ca, pz = r * sa;
+            const ao = 0.62 + 0.38 * smoothstep(0.0, 0.22, u);
+            const px = s0.r * ca, pz = s0.r * sa;
             verts.push(
               px, y, pz,
               n[0], n[1], n[2],
-              col[0], col[1], col[2],
+              s0.col[0], s0.col[1], s0.col[2],
               ao, 0.0,
               0, 0, 0,
-              hashNoise(px, y, pz)
+              hashNoise(u * 13.7, a * 7.3, 1.0)
             );
           }
         }
 
-        for (let ir = 1; ir <= 8; ir++) {
-          const r = (ir / 8) * 0.56;
-          for (let ia = 0; ia < 32; ia++) {
-            const a = (ia / 32) * Math.PI * 2;
-            const px = r * Math.cos(a), pz = r * Math.sin(a);
-            verts.push(px, yMin, pz, 0, -1, 0, 42, 108, 144, 0.55, 0.0, 0, 0, 0, hashNoise(px, yMin, pz));
+        // Base disc
+        const baseSample = samplePotProfile(typeIdx, 0, 0);
+        for (let ir = 1; ir <= POT_DISC_RINGS; ir++) {
+          const r = (ir / POT_DISC_RINGS) * baseSample.r;
+          for (let ia = 0; ia < POT_DISC_ANGLES; ia++) {
+            const a = (ia / POT_DISC_ANGLES) * Math.PI * 2;
+            verts.push(
+              r * Math.cos(a), VASE_Y_MIN, r * Math.sin(a),
+              0, -1, 0,
+              baseSample.col[0] * 0.85, baseSample.col[1] * 0.85, baseSample.col[2] * 0.85,
+              0.55, 0.0,
+              0, 0, 0,
+              hashNoise(ir * 3.1, a * 5.7, 2.0)
+            );
           }
         }
 
         return {
           data: new Float32Array(verts),
-          phase: 0.0,
-          isVase: true,
-          minY: yMin,
-          maxY: yMax,
+          specPow: baseSample.specPow,
+          specInt: baseSample.specInt,
+          rimTint: baseSample.rimTint,
         };
       }
+
+      const potTemplates = [
+        buildPotTemplate(0), // Terracotta
+        buildPotTemplate(1), // Jade Ceramic
+        buildPotTemplate(2), // Marble & Gold Classical Urn
+        buildPotTemplate(3), // Royal Sapphire-Amethyst Amphora
+      ];
 
       // -------------------------------------------------------------
       // 3D TULIP BUILDER
@@ -304,10 +393,10 @@
           baseZ = 0.0,
           withLeaves = true,
           leafSide = 1,
-          detail = 0.85,
+          detail = 0.76,
           phase = 0.0,
-          startTime = 0.8,
-          duration = 2.4,
+          startTime = 1.2,
+          duration = 4.6,
         } = opts;
 
         const verts = [];
@@ -327,8 +416,8 @@
           );
         }
 
-        const uSteps = Math.round(38 * detail);
-        const vSteps = Math.round(24 * detail);
+        const uSteps = Math.round(36 * detail);
+        const vSteps = Math.round(22 * detail);
 
         function tulipPetalPos(u, v, theta0, isOuter, bloomDelta) {
           const H = 1.56;
@@ -378,12 +467,12 @@
           }
         }
 
-        appendVaseStem(verts, offsetX, offsetY + 0.04, offsetZ, neckX, neckZ, baseX, baseZ, 0.065 * scale, detail);
+        appendVaseStem(verts, offsetX, offsetY + 0.04, offsetZ, neckX, neckZ, baseX, baseZ, 0.064 * scale, detail);
 
         if (withLeaves) {
-          const lUSteps = Math.round(34 * detail);
-          const lVSteps = Math.round(14 * detail);
-          const baseAng = leafSide > 0 ? 0.25 : Math.PI - 0.25;
+          const lUSteps = Math.round(30 * detail);
+          const lVSteps = Math.round(12 * detail);
+          const baseAng = leafSide > 0 ? 0.28 : Math.PI - 0.28;
           const leafLen = 1.95 * scale;
 
           for (let iu = 0; iu <= lUSteps; iu++) {
@@ -411,7 +500,6 @@
         return {
           data: new Float32Array(verts),
           phase,
-          isVase: false,
           startTime,
           duration,
           headX: offsetX,
@@ -443,10 +531,10 @@
           neckZ = 0.0,
           baseX = 0.0,
           baseZ = 0.0,
-          detail = 0.84,
+          detail = 0.75,
           phase = 0.0,
-          startTime = 3.5,
-          duration = 2.4,
+          startTime = 5.8,
+          duration = 4.6,
         } = opts;
 
         const verts = [];
@@ -466,8 +554,8 @@
           );
         }
 
-        const uSteps = Math.round(42 * detail);
-        const vSteps = Math.round(24 * detail);
+        const uSteps = Math.round(40 * detail);
+        const vSteps = Math.round(22 * detail);
 
         function lilyPetalPos(u, v, theta0, isOuter, bloomDelta) {
           const open = 1.0 + bloomDelta * 0.18;
@@ -531,12 +619,12 @@
           const tx = -sa, tz = ca;
           let tipX = 0, tipY = 0, tipZ = 0;
 
-          for (let i = 0; i <= 16; i++) {
-            const t = i / 16;
+          for (let i = 0; i <= 15; i++) {
+            const t = i / 15;
             const r = 0.04 + 0.52 * Math.pow(t, 1.35);
             const y = 0.06 + 1.18 * Math.sin(t * Math.PI * 0.56);
             const x = r * ca, z = r * sa;
-            if (i === 16) { tipX = x; tipY = y; tipZ = z; }
+            if (i === 15) { tipX = x; tipY = y; tipZ = z; }
             const col = mixColor([145, 225, 130], [248, 240, 225], smoothstep(0.15, 0.8, t));
             pushHeadVert(x, y, z, ca, 0.6, sa, col, 0.95, 1.0, ca * 0.08 * t, 0.03 * t, sa * 0.08 * t);
           }
@@ -561,10 +649,10 @@
           pushHeadVert(0.07 * t * t, 0.06 + t * 1.34, 0.035 * t * t, 0.3, 0.9, 0.3, col, 1.0, 1.0);
         }
 
-        appendVaseStem(verts, offsetX, offsetY, offsetZ, neckX, neckZ, baseX, baseZ, 0.062 * scale, detail);
+        appendVaseStem(verts, offsetX, offsetY, offsetZ, neckX, neckZ, baseX, baseZ, 0.060 * scale, detail);
 
-        const lUSteps = Math.round(22 * detail);
-        const lVSteps = Math.round(9 * detail);
+        const lUSteps = Math.round(20 * detail);
+        const lVSteps = Math.round(8 * detail);
         for (let li = 0; li < 2; li++) {
           const ang = yawOffset + (li === 0 ? 0.8 : -2.2);
           const ca = Math.cos(ang), sa = Math.sin(ang);
@@ -573,7 +661,7 @@
           const ax = offsetX * (1 - anchorT) + neckX * anchorT;
           const ay = offsetY * (1 - anchorT) + (-1.04) * anchorT;
           const az = offsetZ * (1 - anchorT) + neckZ * anchorT;
-          const len = 0.90 * scale;
+          const len = 0.88 * scale;
 
           for (let iu = 0; iu <= lUSteps; iu++) {
             const u = iu / lUSteps;
@@ -594,7 +682,6 @@
         return {
           data: new Float32Array(verts),
           phase,
-          isVase: false,
           startTime,
           duration,
           headX: offsetX,
@@ -606,219 +693,131 @@
       }
 
       // -------------------------------------------------------------
-      // STAGED 9-FLOWER BOUQUET + DYNAMICALLY GROWING VASE
-      // Flower 1 -> lone tulip (no vase)
-      // Flower 2 -> lily joins (still no vase)
-      // Flower 3 -> 3rd flower blooms AND small vase begins to form!
-      // Flowers 4..9 -> more tulips & lilies bloom as the vase grows larger!
+      // 13-FLOWER SERENE CHOREOGRAPHY (7 Tulips + 6 Lilies, ~48s full bloom!)
       // -------------------------------------------------------------
-      const vaseMesh = buildVase(1.0);
-
       const flowerMeshes = [
-        // 1. Primera flor SOLA (sin jarra): Tulipán rojo-coral central
+        // 1. Primera flor SOLA (sin maceta): Tulipán Rojo-Coral central
         buildTulip({
-          baseColor: [242, 46, 88],
-          tipColor: [255, 206, 194],
-          heartColor: [255, 218, 98],
-          scale: 0.96,
-          tiltX: 0.14,
-          tiltZ: -0.04,
-          yawOffset: 0.25,
-          offsetX: 0.04,
-          offsetY: 1.05,
-          offsetZ: 0.14,
-          neckX: 0.01,
-          neckZ: 0.02,
-          baseX: -0.03,
-          baseZ: -0.02,
-          withLeaves: true,
-          leafSide: 1,
-          detail: 0.90,
-          phase: 0.0,
-          startTime: 0.9,
-          duration: 2.5,
+          baseColor: [242, 46, 88], tipColor: [255, 206, 194], heartColor: [255, 218, 98],
+          scale: 0.95, tiltX: 0.14, tiltZ: -0.04, yawOffset: 0.25,
+          offsetX: 0.04, offsetY: 1.05, offsetZ: 0.14,
+          neckX: 0.01, neckZ: 0.02, baseX: -0.03, baseZ: -0.02,
+          withLeaves: true, leafSide: 1, detail: 0.82, phase: 0.0,
+          startTime: 1.2, duration: 4.6,
         }),
-        // 2. Segunda flor (aún sin jarra): Lirio Stargazer rosado a la izquierda
+        // 2. Segunda flor (aún sin maceta): Lirio Stargazer Rosado a la izquierda
         buildLily({
-          petalCenter: [250, 74, 142],
-          petalEdge: [255, 248, 255],
-          throatColor: [115, 242, 132],
-          antherColor: [255, 178, 42],
-          scale: 0.88,
-          headTiltX: 0.56,
-          headTiltZ: 0.22,
-          yawOffset: -0.25,
-          offsetX: -1.24,
-          offsetY: 1.18,
-          offsetZ: 0.20,
-          neckX: -0.10,
-          neckZ: 0.04,
-          baseX: 0.12,
-          baseZ: -0.05,
-          detail: 0.86,
-          phase: 1.1,
-          startTime: 3.6,
-          duration: 2.5,
+          petalCenter: [250, 74, 142], petalEdge: [255, 248, 255],
+          throatColor: [115, 242, 132], antherColor: [255, 178, 42],
+          scale: 0.88, headTiltX: 0.56, headTiltZ: 0.22, yawOffset: -0.25,
+          offsetX: -1.26, offsetY: 1.18, offsetZ: 0.20,
+          neckX: -0.09, neckZ: 0.04, baseX: 0.11, baseZ: -0.05,
+          detail: 0.78, phase: 1.0,
+          startTime: 6.0, duration: 4.6,
         }),
-        // 3. Tercera flor (AQUÍ empieza a formarse la jarra pequeña): Lirio Blanco-Dorado a la derecha
+        // 3. Tercera flor (AQUÍ nace la Maceta 1: Terracota pequeña): Lirio Blanco-Dorado
         buildLily({
-          petalCenter: [252, 222, 146],
-          petalEdge: [255, 253, 248],
-          throatColor: [120, 244, 140],
-          freckleColor: [222, 128, 46],
-          antherColor: [255, 162, 34],
-          scale: 0.86,
-          headTiltX: 0.52,
-          headTiltZ: -0.20,
-          yawOffset: 0.42,
-          offsetX: 1.26,
-          offsetY: 1.12,
-          offsetZ: 0.18,
-          neckX: 0.11,
-          neckZ: 0.03,
-          baseX: -0.12,
-          baseZ: -0.04,
-          detail: 0.86,
-          phase: 2.2,
-          startTime: 6.3,
-          duration: 2.5,
+          petalCenter: [252, 222, 146], petalEdge: [255, 253, 248],
+          throatColor: [120, 244, 140], freckleColor: [222, 128, 46], antherColor: [255, 162, 34],
+          scale: 0.86, headTiltX: 0.52, headTiltZ: -0.20, yawOffset: 0.42,
+          offsetX: 1.28, offsetY: 1.12, offsetZ: 0.18,
+          neckX: 0.10, neckZ: 0.03, baseX: -0.11, baseZ: -0.04,
+          detail: 0.78, phase: 2.0,
+          startTime: 10.8, duration: 4.6,
         }),
-        // 4. Cuarta flor (la jarra crece): Tulipán Rosa-Fucsia frontal-izquierda
+        // 4. Tulipán Rosa-Fucsia frontal-izquierda
         buildTulip({
-          baseColor: [250, 96, 156],
-          tipColor: [255, 236, 244],
-          heartColor: [255, 224, 130],
-          scale: 0.82,
-          tiltX: 0.26,
-          tiltZ: 0.16,
-          yawOffset: 1.05,
-          offsetX: -0.58,
-          offsetY: 0.22,
-          offsetZ: 0.62,
-          neckX: -0.14,
-          neckZ: 0.12,
-          baseX: 0.16,
-          baseZ: -0.14,
-          withLeaves: true,
-          leafSide: -1,
-          detail: 0.82,
-          phase: 3.1,
-          startTime: 8.9,
-          duration: 2.3,
+          baseColor: [250, 96, 156], tipColor: [255, 236, 244], heartColor: [255, 224, 130],
+          scale: 0.82, tiltX: 0.28, tiltZ: 0.18, yawOffset: 1.05,
+          offsetX: -0.64, offsetY: 0.22, offsetZ: 0.68,
+          neckX: -0.12, neckZ: 0.12, baseX: 0.14, baseZ: -0.14,
+          withLeaves: true, leafSide: -1, detail: 0.76, phase: 2.9,
+          startTime: 15.0, duration: 4.4,
         }),
-        // 5. Quinta flor (la jarra crece): Tulipán Coral-Ámbar frontal-derecha
+        // 5. Tulipán Coral-Ámbar frontal-derecha
         buildTulip({
-          baseColor: [246, 108, 68],
-          tipColor: [255, 228, 172],
-          heartColor: [255, 218, 86],
-          scale: 0.80,
-          tiltX: 0.24,
-          tiltZ: -0.18,
-          yawOffset: -0.85,
-          offsetX: 0.66,
-          offsetY: 0.18,
-          offsetZ: 0.58,
-          neckX: 0.15,
-          neckZ: 0.11,
-          baseX: -0.16,
-          baseZ: -0.13,
-          withLeaves: false,
-          detail: 0.82,
-          phase: 4.0,
-          startTime: 9.8,
-          duration: 2.3,
+          baseColor: [246, 108, 68], tipColor: [255, 228, 172], heartColor: [255, 218, 86],
+          scale: 0.80, tiltX: 0.26, tiltZ: -0.20, yawOffset: -0.85,
+          offsetX: 0.70, offsetY: 0.18, offsetZ: 0.64,
+          neckX: 0.13, neckZ: 0.11, baseX: -0.15, baseZ: -0.13,
+          withLeaves: false, detail: 0.76, phase: 3.7,
+          startTime: 18.6, duration: 4.4,
         }),
-        // 6. Sexta flor (la jarra crece más): Gran Lirio Real coronando arriba al centro
+        // 6. Gran Lirio Real Magenta arriba al centro (la maceta muta a Jarrón Jade-Turquesa!)
         buildLily({
-          petalCenter: [244, 108, 188],
-          petalEdge: [255, 246, 255],
-          throatColor: [118, 244, 138],
-          freckleColor: [165, 32, 92],
-          antherColor: [255, 184, 52],
-          scale: 0.86,
-          headTiltX: 0.44,
-          headTiltZ: -0.04,
-          yawOffset: 0.72,
-          offsetX: -0.08,
-          offsetY: 2.15,
-          offsetZ: -0.45,
-          neckX: -0.02,
-          neckZ: -0.14,
-          baseX: 0.04,
-          baseZ: 0.16,
-          detail: 0.82,
-          phase: 4.9,
-          startTime: 11.7,
-          duration: 2.4,
+          petalCenter: [244, 108, 188], petalEdge: [255, 246, 255],
+          throatColor: [118, 244, 138], freckleColor: [165, 32, 92], antherColor: [255, 184, 52],
+          scale: 0.88, headTiltX: 0.42, headTiltZ: -0.04, yawOffset: 0.72,
+          offsetX: -0.06, offsetY: 2.25, offsetZ: -0.35,
+          neckX: -0.02, neckZ: -0.12, baseX: 0.04, baseZ: 0.14,
+          detail: 0.76, phase: 4.5,
+          startTime: 22.2, duration: 4.5,
         }),
-        // 7. Séptima flor: Tulipán Carmesí profundo exterior izquierdo
+        // 7. Tulipán Carmesí profundo exterior-izquierda
         buildTulip({
-          baseColor: [216, 36, 98],
-          tipColor: [255, 178, 210],
-          heartColor: [255, 206, 98],
-          scale: 0.84,
-          tiltX: 0.20,
-          tiltZ: 0.34,
-          yawOffset: 1.55,
-          offsetX: -1.86,
-          offsetY: 0.44,
-          offsetZ: -0.18,
-          neckX: -0.24,
-          neckZ: -0.06,
-          baseX: 0.28,
-          baseZ: 0.08,
-          withLeaves: true,
-          leafSide: -1,
-          detail: 0.80,
-          phase: 5.7,
-          startTime: 12.6,
-          duration: 2.3,
+          baseColor: [216, 36, 98], tipColor: [255, 178, 210], heartColor: [255, 206, 98],
+          scale: 0.84, tiltX: 0.22, tiltZ: 0.36, yawOffset: 1.55,
+          offsetX: -1.96, offsetY: 0.46, offsetZ: -0.14,
+          neckX: -0.22, neckZ: -0.04, baseX: 0.24, baseZ: 0.06,
+          withLeaves: true, leafSide: -1, detail: 0.74, phase: 5.3,
+          startTime: 25.6, duration: 4.3,
         }),
-        // 8. Octava flor: Lirio Dorado-Durazno exterior derecho
+        // 8. Lirio Dorado-Durazno exterior-derecha
         buildLily({
-          petalCenter: [252, 162, 98],
-          petalEdge: [255, 248, 232],
-          throatColor: [122, 238, 132],
-          freckleColor: [198, 76, 36],
-          antherColor: [255, 198, 52],
-          scale: 0.80,
-          headTiltX: 0.50,
-          headTiltZ: -0.32,
-          yawOffset: -0.62,
-          offsetX: 1.88,
-          offsetY: 0.56,
-          offsetZ: -0.22,
-          neckX: 0.25,
-          neckZ: -0.06,
-          baseX: -0.28,
-          baseZ: 0.08,
-          detail: 0.80,
-          phase: 6.4,
-          startTime: 14.3,
-          duration: 2.4,
+          petalCenter: [252, 162, 98], petalEdge: [255, 248, 232],
+          throatColor: [122, 238, 132], freckleColor: [198, 76, 36], antherColor: [255, 198, 52],
+          scale: 0.82, headTiltX: 0.50, headTiltZ: -0.34, yawOffset: -0.62,
+          offsetX: 1.98, offsetY: 0.58, offsetZ: -0.16,
+          neckX: 0.22, neckZ: -0.05, baseX: -0.24, baseZ: 0.07,
+          detail: 0.74, phase: 6.1,
+          startTime: 28.8, duration: 4.4,
         }),
-        // 9. Novena flor (jarrón en su tamaño máximo): Tulipán Lavanda-Rosa atrás-derecha
+        // 9. Tulipán Lavanda-Rosa atrás-derecha (la maceta muta a Urna Clásica de Mármol y Oro!)
         buildTulip({
-          baseColor: [214, 112, 235],
-          tipColor: [255, 236, 255],
-          heartColor: [255, 232, 138],
-          scale: 0.82,
-          tiltX: 0.14,
-          tiltZ: -0.16,
-          yawOffset: -1.4,
-          offsetX: 0.94,
-          offsetY: 1.88,
-          offsetZ: -0.56,
-          neckX: 0.16,
-          neckZ: -0.18,
-          baseX: -0.18,
-          baseZ: 0.20,
-          withLeaves: true,
-          leafSide: 1,
-          detail: 0.80,
-          phase: 7.2,
-          startTime: 15.2,
-          duration: 2.3,
+          baseColor: [214, 112, 235], tipColor: [255, 236, 255], heartColor: [255, 232, 138],
+          scale: 0.84, tiltX: -0.18, tiltZ: -0.18, yawOffset: -1.4,
+          offsetX: 1.08, offsetY: 1.92, offsetZ: -0.78,
+          neckX: 0.16, neckZ: -0.18, baseX: -0.18, baseZ: 0.18,
+          withLeaves: true, leafSide: 1, detail: 0.74, phase: 6.9,
+          startTime: 32.0, duration: 4.3,
+        }),
+        // 10. Lirio Perla-Violeta atrás-izquierda (brilla al rotar 360°)
+        buildLily({
+          petalCenter: [176, 138, 252], petalEdge: [248, 246, 255],
+          throatColor: [124, 242, 168], freckleColor: [110, 56, 192], antherColor: [255, 204, 72],
+          scale: 0.84, headTiltX: -0.46, headTiltZ: 0.22, yawOffset: 2.35,
+          offsetX: -1.16, offsetY: 1.85, offsetZ: -0.88,
+          neckX: -0.16, neckZ: -0.18, baseX: 0.18, baseZ: 0.18,
+          detail: 0.74, phase: 7.7,
+          startTime: 35.0, duration: 4.4,
+        }),
+        // 11. Tulipán Dorado-Melocotón frente-centro-bajo
+        buildTulip({
+          baseColor: [252, 174, 62], tipColor: [255, 244, 198], heartColor: [248, 92, 82],
+          scale: 0.78, tiltX: 0.42, tiltZ: 0.02, yawOffset: 0.1,
+          offsetX: 0.02, offsetY: -0.12, offsetZ: 1.05,
+          neckX: 0.02, neckZ: 0.22, baseX: -0.02, baseZ: -0.22,
+          withLeaves: false, detail: 0.74, phase: 8.5,
+          startTime: 38.0, duration: 4.3,
+        }),
+        // 12. Lirio Rubí-Crema lateral-atrás (la maceta muta a Gran Ánfora Real Zafiro-Amatista!)
+        buildLily({
+          petalCenter: [228, 48, 102], petalEdge: [255, 236, 238],
+          throatColor: [128, 242, 136], freckleColor: [132, 14, 48], antherColor: [255, 192, 48],
+          scale: 0.82, headTiltX: -0.52, headTiltZ: -0.14, yawOffset: 3.05,
+          offsetX: 0.12, offsetY: 0.95, offsetZ: -1.32,
+          neckX: 0.02, neckZ: -0.24, baseX: -0.04, baseZ: 0.24,
+          detail: 0.74, phase: 9.3,
+          startTime: 41.0, duration: 4.5,
+        }),
+        // 13. Tulipán Rosa-Perla coronando atrás-centro-alto
+        buildTulip({
+          baseColor: [252, 144, 186], tipColor: [255, 248, 252], heartColor: [255, 224, 118],
+          scale: 0.82, tiltX: -0.16, tiltZ: 0.14, yawOffset: 2.1,
+          offsetX: -0.82, offsetY: 2.18, offsetZ: -0.62,
+          neckX: -0.12, neckZ: -0.16, baseX: 0.14, baseZ: 0.18,
+          withLeaves: true, leafSide: -1, detail: 0.74, phase: 10.1,
+          startTime: 44.0, duration: 4.4,
         }),
       ];
 
@@ -887,29 +886,25 @@
       }
 
       // -------------------------------------------------------------
-      // HELPER: PROJECT A MESH INTO Z/COLOR/ASCII BUFFERS
+      // PROJECT FLOWERS & MORPHING POT/VASE
       // -------------------------------------------------------------
       const L1 = normalize3(0.42, 0.72, 0.68);
       const L2 = normalize3(-0.68, 0.28, -0.52);
 
-      function projectMesh(mesh, progress, opts) {
+      function projectFlower(mesh, progress, opts) {
         if (progress <= 0.001) return;
 
         const {
           cyaw, syaw, cpitch, spitch,
           camDist, lookY, fov, cx, cy,
           globalBloom,
-          scaleXZ = 1.0,
-          scaleY = 1.0,
-          anchorY = 0.0,
         } = opts;
 
         const data = mesh.data;
         const phase = mesh.phase;
-        const isVase = mesh.isVase;
 
-        const swayX = isVase ? 0 : (Math.sin(simTime * 1.1 + phase) * 0.08 + Math.sin(simTime * 2.1 + phase) * 0.02);
-        const swayZ = isVase ? 0 : (Math.cos(simTime * 0.88 + phase) * 0.055);
+        const swayX = Math.sin(simTime * 1.05 + phase) * 0.075 + Math.sin(simTime * 2.0 + phase) * 0.02;
+        const swayZ = Math.cos(simTime * 0.85 + phase) * 0.05;
         const localBloom = 0.5 + 0.5 * Math.sin(simTime * 0.85 + phase * 0.6);
 
         const eased = 1 - Math.pow(1 - progress, 1.35);
@@ -921,28 +916,20 @@
           const rawZ = data[i + 2];
           const noise = data[i + 14];
 
-          // Organic 3D crystallization frontier per flower / vase
           const organicLimit = growthY + (noise - 0.5) * 0.36;
           if (progress < 1.0 && rawY > organicLimit) continue;
 
           const distFromEdge = organicLimit - rawY;
-          const formAlpha = progress >= 1.0 ? 1.0 : smoothstep(0.0, 0.48, distFromEdge);
+          const formAlpha = progress >= 1.0 ? 1.0 : smoothstep(0.0, 0.52, distFromEdge);
           const edgeSpark = progress >= 1.0 ? 0.0 : Math.exp(-Math.pow(distFromEdge / 0.22, 2));
 
           const swayW = data[i + 10];
-          const bloomAmt = (localBloom * 0.42 + globalBloom * 0.22) * formAlpha;
+          const bloomAmt = (localBloom * 0.40 + globalBloom * 0.22) * formAlpha;
           const condense = (1 - formAlpha) * 0.28;
 
-          let x, y, z;
-          if (isVase) {
-            x = rawX * scaleXZ;
-            y = anchorY + (rawY - anchorY) * scaleY - lookY;
-            z = rawZ * scaleXZ;
-          } else {
-            x = rawX + data[i + 11] * bloomAmt + swayX * swayW * swayW;
-            y = rawY + condense * 0.35 + data[i + 12] * bloomAmt - lookY;
-            z = rawZ + data[i + 13] * bloomAmt + swayZ * swayW * swayW;
-          }
+          const x = rawX + data[i + 11] * bloomAmt + swayX * swayW * swayW;
+          const y = rawY + condense * 0.35 + data[i + 12] * bloomAmt - lookY;
+          const z = rawZ + data[i + 13] * bloomAmt + swayZ * swayW * swayW;
 
           const nx = data[i + 3], ny = data[i + 4], nz = data[i + 5];
 
@@ -976,30 +963,26 @@
           const ndl2 = Math.max(0, fnx * L2[0] + fny * L2[1] + fnz * L2[2]);
           const ndv = clamp(fnz, 0, 1);
 
-          const rim = Math.pow(1 - ndv, isVase ? 2.0 : 2.35);
+          const rim = Math.pow(1 - ndv, 2.35);
           const sss = Math.pow(1 - ndv, 1.5) * 0.26 + Math.max(0, -(fnx * L1[0] + fny * L1[1] + fnz * L1[2])) * 0.20;
 
           const hx = L1[0], hy = L1[1], hz = L1[2] + 1;
           const hl = Math.hypot(hx, hy, hz) || 1;
           const ndh = Math.max(0, (fnx * hx + fny * hy + fnz * hz) / hl);
-          const spec = Math.pow(ndh, isVase ? 32 : 20) * (isVase ? 0.84 : 0.58);
+          const spec = Math.pow(ndh, 20) * 0.58;
 
           const ao = data[i + 9];
           const diffuse = (0.22 + 0.94 * ndl1 + 0.30 * ndl2 + sss) * ao;
           const fog = clamp(1.22 - depth / (camDist * 1.58), 0.42, 1.12);
 
-          let cr = data[i + 6] * diffuse + 255 * spec + (isVase ? 78 : 42) * rim;
-          let cg = data[i + 7] * diffuse + 248 * spec + (isVase ? 188 : 148) * rim;
-          let cb = data[i + 8] * diffuse + 240 * spec + (isVase ? 238 : 196) * rim;
+          let cr = data[i + 6] * diffuse + 255 * spec + 42 * rim;
+          let cg = data[i + 7] * diffuse + 248 * spec + 148 * rim;
+          let cb = data[i + 8] * diffuse + 240 * spec + 196 * rim;
 
           const sf = clamp(1 - ndl1 * 1.3, 0, 1) * 0.25;
-          cr = (cr * (1 - sf) + 20 * sf) * fog;
-          cg = (cg * (1 - sf) + 52 * sf) * fog;
-          cb = (cb * (1 - sf) + 86 * sf) * fog;
-
-          cr = clamp(cr * formAlpha + edgeSpark * 120, 0, 255);
-          cg = clamp(cg * formAlpha + edgeSpark * 195, 0, 255);
-          cb = clamp(cb * formAlpha + edgeSpark * 245, 0, 255);
+          cr = clamp(((cr * (1 - sf) + 20 * sf) * fog) * formAlpha + edgeSpark * 120, 0, 255);
+          cg = clamp(((cg * (1 - sf) + 52 * sf) * fog) * formAlpha + edgeSpark * 195, 0, 255);
+          cb = clamp(((cb * (1 - sf) + 86 * sf) * fog) * formAlpha + edgeSpark * 245, 0, 255);
 
           const lum = (0.299 * cr + 0.587 * cg + 0.114 * cb) / 255;
           const charI = Math.min(RAMP_LEN, Math.max(1, Math.floor(Math.pow(lum, 0.82) * RAMP_LEN)));
@@ -1013,11 +996,131 @@
         }
       }
 
+      // Morphs smoothly between potTemplates[idxA] and potTemplates[idxB] by blend t (0..1)
+      function projectMorphingPot(potStageFloat, appearProgress, scaleXZ, scaleY, opts) {
+        if (appearProgress <= 0.001) return;
+
+        const { cyaw, syaw, cpitch, spitch, camDist, lookY, fov, cx, cy } = opts;
+
+        const idxA = Math.min(potTemplates.length - 1, Math.floor(potStageFloat));
+        const idxB = Math.min(potTemplates.length - 1, idxA + 1);
+        const rawT = potStageFloat - idxA;
+        const morphT = smoothstep(0.0, 1.0, rawT);
+
+        // Shimmer spark wave while actively morphing between pot styles!
+        const morphWave = Math.sin(morphT * Math.PI);
+
+        const pA = potTemplates[idxA];
+        const pB = potTemplates[idxB];
+        const dA = pA.data;
+        const dB = pB.data;
+
+        const specPow = lerp(pA.specPow, pB.specPow, morphT);
+        const specInt = lerp(pA.specInt, pB.specInt, morphT);
+        const rimR = lerp(pA.rimTint[0], pB.rimTint[0], morphT);
+        const rimG = lerp(pA.rimTint[1], pB.rimTint[1], morphT);
+        const rimB = lerp(pA.rimTint[2], pB.rimTint[2], morphT);
+
+        const easedAppear = 1 - Math.pow(1 - appearProgress, 1.35);
+        const growthY = VASE_Y_MIN - 0.1 + (VASE_Y_MAX - VASE_Y_MIN + 0.45) * easedAppear;
+
+        for (let i = 0; i < dA.length; i += STRIDE) {
+          const rawY = dA[i + 1];
+          const noise = dA[i + 14];
+
+          const organicLimit = growthY + (noise - 0.5) * 0.34;
+          if (appearProgress < 1.0 && rawY > organicLimit) continue;
+
+          const distFromEdge = organicLimit - rawY;
+          const formAlpha = appearProgress >= 1.0 ? 1.0 : smoothstep(0.0, 0.48, distFromEdge);
+          const appearSpark = appearProgress >= 1.0 ? 0.0 : Math.exp(-Math.pow(distFromEdge / 0.22, 2));
+
+          // Morphing shimmer sweeps upward along the pot when changing styles
+          const uNorm = (rawY - VASE_Y_MIN) / (VASE_Y_MAX - VASE_Y_MIN);
+          const styleSpark = morphWave * Math.exp(-Math.pow((uNorm - morphT) / 0.18, 2)) * 0.72;
+          const totalSpark = Math.max(appearSpark, styleSpark);
+
+          const mx = lerp(dA[i], dB[i], morphT);
+          const mz = lerp(dA[i + 2], dB[i + 2], morphT);
+
+          const x = mx * scaleXZ;
+          const y = VASE_ANCHOR_Y + (rawY - VASE_ANCHOR_Y) * scaleY - lookY;
+          const z = mz * scaleXZ;
+
+          const nx = lerp(dA[i + 3], dB[i + 3], morphT);
+          const ny = lerp(dA[i + 4], dB[i + 4], morphT);
+          const nz = lerp(dA[i + 5], dB[i + 5], morphT);
+          const nl = Math.hypot(nx, ny, nz) || 1;
+
+          const rx = x * cyaw + z * syaw;
+          const rz1 = -x * syaw + z * cyaw;
+          const ry = y * cpitch - rz1 * spitch;
+          const rz = y * spitch + rz1 * cpitch;
+
+          const depth = camDist - rz;
+          if (depth <= 0.6) continue;
+
+          const invD = fov / depth;
+          const colIdx = Math.floor((cx + rx * invD) / cellW);
+          const rowIdx = Math.floor((cy - ry * invD) / cellH);
+          if (colIdx < 0 || colIdx >= cols || rowIdx < 0 || rowIdx >= rows) continue;
+
+          const cell = rowIdx * cols + colIdx;
+          if (rz <= zBuf[cell]) continue;
+
+          const rnx = (nx / nl) * cyaw + (nz / nl) * syaw;
+          const rnz1 = -(nx / nl) * syaw + (nz / nl) * cyaw;
+          const rny = (ny / nl) * cpitch - rnz1 * spitch;
+          const rnz = (ny / nl) * spitch + rnz1 * cpitch;
+
+          let fnx = rnx, fny = rny, fnz = rnz;
+          if (fnz < 0) {
+            fnx = -fnx; fny = -fny; fnz = -fnz;
+          }
+
+          const ndl1 = Math.max(0, fnx * L1[0] + fny * L1[1] + fnz * L1[2]);
+          const ndl2 = Math.max(0, fnx * L2[0] + fny * L2[1] + fnz * L2[2]);
+          const ndv = clamp(fnz, 0, 1);
+
+          const rim = Math.pow(1 - ndv, 2.0);
+          const hx = L1[0], hy = L1[1], hz = L1[2] + 1;
+          const hl = Math.hypot(hx, hy, hz) || 1;
+          const ndh = Math.max(0, (fnx * hx + fny * hy + fnz * hz) / hl);
+          const spec = Math.pow(ndh, specPow) * specInt;
+
+          const ao = lerp(dA[i + 9], dB[i + 9], morphT);
+          const diffuse = (0.24 + 0.90 * ndl1 + 0.30 * ndl2) * ao;
+          const fog = clamp(1.22 - depth / (camDist * 1.58), 0.44, 1.12);
+
+          const baseR = lerp(dA[i + 6], dB[i + 6], morphT);
+          const baseG = lerp(dA[i + 7], dB[i + 7], morphT);
+          const baseB = lerp(dA[i + 8], dB[i + 8], morphT);
+
+          let cr = baseR * diffuse + 255 * spec + rimR * rim * 0.45;
+          let cg = baseG * diffuse + 248 * spec + rimG * rim * 0.45;
+          let cb = baseB * diffuse + 240 * spec + rimB * rim * 0.45;
+
+          const sf = clamp(1 - ndl1 * 1.3, 0, 1) * 0.22;
+          cr = clamp(((cr * (1 - sf) + 20 * sf) * fog) * formAlpha + totalSpark * 135, 0, 255);
+          cg = clamp(((cg * (1 - sf) + 52 * sf) * fog) * formAlpha + totalSpark * 195, 0, 255);
+          cb = clamp(((cb * (1 - sf) + 86 * sf) * fog) * formAlpha + totalSpark * 245, 0, 255);
+
+          const lum = (0.299 * cr + 0.587 * cg + 0.114 * cb) / 255;
+          const charI = Math.min(RAMP_LEN, Math.max(1, Math.floor(Math.pow(lum, 0.82) * RAMP_LEN)));
+
+          zBuf[cell] = rz;
+          rBuf[cell] = cr;
+          gBuf[cell] = cg;
+          bBuf[cell] = cb;
+          cBuf[cell] = charI;
+          flashBuf[cell] = totalSpark;
+        }
+      }
+
       // -------------------------------------------------------------
       // MAIN FRAME RENDER
       // -------------------------------------------------------------
       function render(dt) {
-        // Compute each flower's individual creation progress + total active flower count
         let activeFlowers = 0;
         let currentTargetFlower = null;
         const flowerProgress = new Float32Array(flowerMeshes.length);
@@ -1032,31 +1135,40 @@
           }
         }
 
-        // Vase appears ONLY starting with the 3rd flower (index 2, startTime = 6.3s)
-        // And scales dynamically: small for 3 flowers -> grand amphora for 9 flowers!
-        const vaseStart = flowerMeshes[2].startTime + 0.25;
-        const vaseProgress = clamp((buildTime - vaseStart) / 2.6, 0, 1);
+        // Pot appears ONLY starting with the 3rd flower (index 2, startTime = 10.8s)
+        // Takes a graceful 5.0 seconds to materialize, then smoothly changes type & grows!
+        const potStart = flowerMeshes[2].startTime + 0.4;
+        const potAppearProgress = clamp((buildTime - potStart) / 5.0, 0, 1);
 
-        // Smooth dynamic vase growth tied directly to number of active flowers (3 -> 9)
-        const vaseGrowthRatio = clamp((activeFlowers - 2.3) / (flowerMeshes.length - 2.3), 0, 1);
-        const vaseScaleXZ = 0.52 + 0.68 * Math.pow(vaseGrowthRatio, 0.88); // 0.52 (tiny) -> 1.20 (grand)
-        const vaseScaleY = 0.64 + 0.46 * Math.pow(vaseGrowthRatio, 0.85);  // 0.64 (short) -> 1.10 (tall)
+        // Smooth scale growth proportional to active flower count (3 -> 13)
+        const potGrowth = clamp((activeFlowers - 2.2) / (flowerMeshes.length - 2.2), 0, 1);
+        const potScaleXZ = 0.50 + 0.78 * Math.pow(potGrowth, 0.88); // 0.50 (small) -> 1.28 (grand)
+        const potScaleY = 0.62 + 0.54 * Math.pow(potGrowth, 0.85);  // 0.62 (short) -> 1.16 (tall)
 
-        // Gentle automatic framing pullback as 1 flower grows into a 9-flower bouquet
-        // (unless the user manually zoomed with wheel/pinch)
-        const autoZoom = 1.24 - 0.30 * smoothstep(1.0, 9.0, activeFlowers);
+        // Smoothly morph pot style across 4 distinct designs as bouquet grows:
+        // 3..5 flowers -> 0 (Terracotta)
+        // 6..8 flowers -> 1 (Jade Ceramic)
+        // 9..11 flowers -> 2 (Classical Marble & Gold Urn)
+        // 12..13 flowers -> 3 (Royal Sapphire-Amethyst Amphora)
+        const stage01 = smoothstep(5.0, 6.4, activeFlowers);
+        const stage12 = smoothstep(8.2, 9.6, activeFlowers);
+        const stage23 = smoothstep(11.2, 12.6, activeFlowers);
+        const potStageFloat = stage01 + stage12 + stage23;
+
+        // Gentle auto-framing pullback as 1 lone flower grows into a 13-flower grand bouquet
+        const autoZoom = 1.24 - 0.36 * smoothstep(1.0, 13.0, activeFlowers);
         if (!cam.userZoomed) {
           cam.targetZoom = autoZoom;
         }
 
-        // Continuous 360° rotation when not actively dragging
+        // Continuous 360° turntable spin when not dragging
         if (!cam.dragging) {
           cam.targetYaw += cam.spinDir * cam.spinSpeed * dt;
         }
 
         cam.yaw += (cam.targetYaw - cam.yaw) * Math.min(1, dt * 9);
         cam.pitch += (cam.targetPitch - cam.pitch) * Math.min(1, dt * 9);
-        cam.zoom += (cam.targetZoom - cam.zoom) * Math.min(1, dt * 5);
+        cam.zoom += (cam.targetZoom - cam.zoom) * Math.min(1, dt * 4);
 
         const activeYaw = cam.yaw;
 
@@ -1064,8 +1176,8 @@
         cBuf.fill(0);
         flashBuf.fill(0);
 
-        const camDist = 9.9 / cam.zoom;
-        const lookY = -0.05;
+        const camDist = 10.2 / cam.zoom;
+        const lookY = -0.04;
         const fov = Math.min(width, height) * 1.14;
         const cx = width * 0.5;
         const cy = height * 0.54;
@@ -1080,26 +1192,21 @@
           globalBloom,
         };
 
-        // 1. Project Vase (only from 3rd flower onward, scaling smoothly as more flowers bloom!)
-        if (vaseProgress > 0.001) {
-          projectMesh(vaseMesh, vaseProgress, {
-            ...projOpts,
-            scaleXZ: vaseScaleXZ,
-            scaleY: vaseScaleY,
-            anchorY: VASE_ANCHOR_Y,
-          });
+        // 1. Project Evolving Morphing Pot/Vase (from 3rd flower onward!)
+        if (potAppearProgress > 0.001) {
+          projectMorphingPot(potStageFloat, potAppearProgress, potScaleXZ, potScaleY, projOpts);
         }
 
-        // 2. Project Flowers (1 -> 2 -> 3+vase -> 4..9!)
+        // 2. Project 13 Flowers progressively
         for (let i = 0; i < flowerMeshes.length; i++) {
           if (flowerProgress[i] > 0.001) {
-            projectMesh(flowerMeshes[i], flowerProgress[i], projOpts);
+            projectFlower(flowerMeshes[i], flowerProgress[i], projOpts);
           }
         }
 
-        // Determine where the pouring ASCII waterfall aims on screen
+        // Aim the focused pouring ASCII waterfall toward the active emerging flower
         let aimWorldX = 0.0;
-        let aimWorldY = 2.05;
+        let aimWorldY = 2.15;
         let aimWorldZ = 0.0;
 
         if (buildTime < flowerMeshes[0].startTime) {
@@ -1113,9 +1220,8 @@
           aimWorldY = currentTargetFlower.minY + (currentTargetFlower.maxY - currentTargetFlower.minY) * p;
           aimWorldZ = currentTargetFlower.headZ;
         } else {
-          // All 9 flowers formed: waterfall gently pours onto crown of the bouquet
           aimWorldX = 0.0;
-          aimWorldY = 2.35;
+          aimWorldY = 2.45;
           aimWorldZ = 0.0;
         }
 
@@ -1132,18 +1238,18 @@
           smoothImpactY = targetScreenY;
           impactInit = true;
         } else {
-          smoothImpactX += (targetScreenX - smoothImpactX) * Math.min(1, dt * 4.5);
-          smoothImpactY += (targetScreenY - smoothImpactY) * Math.min(1, dt * 4.5);
+          smoothImpactX += (targetScreenX - smoothImpactX) * Math.min(1, dt * 3.8);
+          smoothImpactY += (targetScreenY - smoothImpactY) * Math.min(1, dt * 3.8);
         }
 
-        // Clear to pitch-black night sky
+        // Clear to pure black starry night
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, width, height);
 
         ctx.font = `600 ${cellH}px "Cascadia Code", "Fira Code", Consolas, monospace`;
         ctx.textBaseline = 'top';
 
-        // 3. Draw Twinkling Starry Sky Background (with subtle 3D parallax!)
+        // 3. Draw Twinkling Starry Sky Background (with 3D parallax)
         for (let i = 0; i < stars.length; i++) {
           const st = stars[i];
           const sx = ((st.u - activeYaw * 0.14 * st.depth) % 1 + 1) % 1;
@@ -1158,18 +1264,18 @@
           const bright = twinkle * (0.45 + 0.55 * st.depth);
 
           let charIdx = 0;
-          if (st.baseSize > 0.80 && twinkle > 0.68) charIdx = 4;      // *
-          else if (st.baseSize > 0.60 && twinkle > 0.55) charIdx = 3; // +
-          else if (st.baseSize > 0.35) charIdx = 2;                   // :
-          else if (st.baseSize > 0.16) charIdx = 1;                   // ·
-          else charIdx = 0;                                           // .
+          if (st.baseSize > 0.80 && twinkle > 0.68) charIdx = 4;
+          else if (st.baseSize > 0.60 && twinkle > 0.55) charIdx = 3;
+          else if (st.baseSize > 0.35) charIdx = 2;
+          else if (st.baseSize > 0.16) charIdx = 1;
+          else charIdx = 0;
 
           ctx.fillStyle = `rgb(${(st.color[0] * bright) | 0},${(st.color[1] * bright) | 0},${(st.color[2] * bright) | 0})`;
           ctx.fillText(STAR_CHARS[charIdx], colIdx * cellW, rowIdx * cellH);
         }
 
         // 4. Draw Focused Luminous Pouring ASCII Waterfall Stream
-        const streamReach = clamp(buildTime / 0.95, 0, 1);
+        const streamReach = clamp(buildTime / 1.35, 0, 1);
         const allDone = activeFlowers >= flowerMeshes.length - 0.02;
         const streamBottomY = clamp(
           streamReach < 1.0 ? smoothImpactY * streamReach : smoothImpactY + cellH * 2.0,
@@ -1183,11 +1289,10 @@
 
         for (let r = 0; r <= streamEndRow; r++) {
           const frac = r / Math.max(1, streamEndRow);
-          // Graceful curved waterfall pouring from top center toward the active growing flower!
           const curveCol = topCol + (bottomCol - topCol) * Math.pow(frac, 1.45);
           const ribbonSway =
-            Math.sin(r * 0.085 - simTime * 2.5) * (1.6 + 2.0 * frac) +
-            Math.sin(r * 0.19 - simTime * 4.4) * 0.8;
+            Math.sin(r * 0.085 - simTime * 2.3) * (1.6 + 2.0 * frac) +
+            Math.sin(r * 0.19 - simTime * 4.1) * 0.8;
           const centerCol = curveCol + ribbonSway;
 
           const halfWidth = (1.5 + 3.0 * Math.pow(frac, 1.35)) * clamp(cam.zoom, 0.65, 1.45);
@@ -1201,8 +1306,8 @@
             const dist = Math.abs(c - centerCol) / Math.max(0.5, halfWidth);
             if (dist > 1.05) continue;
 
-            const flow1 = Math.sin(r * 0.42 - simTime * 11.5 + c * 0.55);
-            const flow2 = Math.cos(r * 0.25 - simTime * 7.8 - c * 0.82);
+            const flow1 = Math.sin(r * 0.42 - simTime * 10.5 + c * 0.55);
+            const flow2 = Math.cos(r * 0.25 - simTime * 7.2 - c * 0.82);
             const filament = 0.5 + 0.5 * (flow1 * 0.6 + flow2 * 0.4);
 
             const radialFalloff = Math.pow(Math.max(0, 1 - dist), 1.45);
@@ -1212,7 +1317,7 @@
             const density = radialFalloff * (0.28 + 0.72 * filament) * topFade * impactBoost * streamIntensity;
             if (density < 0.10) continue;
 
-            const charSeed = Math.floor(r * 2.3 - simTime * 18.0 + c * 5.7 + filament * 6.0);
+            const charSeed = Math.floor(r * 2.3 - simTime * 16.0 + c * 5.7 + filament * 6.0);
             const chIdx = Math.min(
               WATERFALL_CHARS.length - 1,
               Math.max(1, Math.floor(density * (WATERFALL_CHARS.length - 1) * 0.78) + (Math.abs(charSeed) % 4))
@@ -1229,7 +1334,7 @@
           }
         }
 
-        // Sparkling ASCII mist droplets where the waterfall lands on the active flower
+        // Mist droplets splashing where waterfall meets the active flower
         for (let i = 0; i < splashDrops.length; i++) {
           const d = splashDrops[i];
           d.life += dt / d.maxLife;
@@ -1256,7 +1361,7 @@
           ctx.fillText(ch, c * cellW, r * cellH);
         }
 
-        // 5. Draw Vase + Bouquet (Tulips & Lilies)
+        // 5. Draw Morphing Pot/Vase + 13-Flower Bouquet
         for (let r = 0; r < rows; r++) {
           const yPos = r * cellH;
           const rowOff = r * cols;
@@ -1267,7 +1372,7 @@
 
             let ch = RAMP[ci];
             if (flashBuf[idx] > 0.55) {
-              const sc = Math.abs(Math.floor(r * 7 + c * 11 - simTime * 22)) % WATERFALL_CHARS.length;
+              const sc = Math.abs(Math.floor(r * 7 + c * 11 - simTime * 20)) % WATERFALL_CHARS.length;
               ch = WATERFALL_CHARS[sc] === ' ' ? '*' : WATERFALL_CHARS[sc];
             }
 
@@ -1288,7 +1393,7 @@
       }
 
       // -------------------------------------------------------------
-      // INTERACTIVE 3D ROTATION (DRAG) & ZOOM (WHEEL / PINCH / +/-)
+      // INTERACTIVE 3D ROTATION, SPIN DIRECTION & ZOOM
       // -------------------------------------------------------------
       canvas.addEventListener('pointerdown', (e) => {
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
