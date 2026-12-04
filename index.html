@@ -32,10 +32,172 @@
     #stage:active {
       cursor: grabbing;
     }
+
+    /* Aviso discreto y 100% consensuado de visita y ubicación */
+    .consent-card {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%) translateY(20px);
+      width: min(92vw, 410px);
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(8, 12, 20, 0.84);
+      border: 1px solid rgba(135, 195, 245, 0.24);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #dbe7f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      z-index: 20;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+      user-select: text;
+      touch-action: auto;
+    }
+
+    .consent-card.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+      pointer-events: auto;
+    }
+
+    .consent-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #f3f7ff;
+      margin-bottom: 5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .consent-close {
+      background: transparent;
+      border: none;
+      color: rgba(210, 224, 240, 0.6);
+      font-size: 16px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    .consent-close:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .consent-desc {
+      font-size: 12px;
+      color: rgba(210, 224, 240, 0.82);
+      margin-bottom: 10px;
+    }
+
+    .consent-input {
+      width: 100%;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06);
+      color: #ffffff;
+      font-size: 13px;
+      outline: none;
+    }
+
+    .consent-input:focus {
+      border-color: rgba(125, 200, 255, 0.65);
+      background: rgba(255, 255, 255, 0.10);
+    }
+
+    .consent-input::placeholder {
+      color: rgba(200, 214, 232, 0.5);
+    }
+
+    .consent-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .consent-btn {
+      flex: 1;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: background 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+    }
+
+    .consent-btn-primary {
+      background: rgba(74, 158, 235, 0.28);
+      border-color: rgba(122, 198, 255, 0.55);
+      color: #eaf5ff;
+    }
+
+    .consent-btn-primary:hover:not(:disabled) {
+      background: rgba(74, 158, 235, 0.42);
+    }
+
+    .consent-btn-secondary {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.14);
+      color: #c8d6e8;
+    }
+
+    .consent-btn-secondary:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+
+    .consent-btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+
+    .consent-status {
+      margin-top: 8px;
+      font-size: 11.5px;
+      color: #9ed4ff;
+      min-height: 0;
+    }
+
+    .consent-status:empty {
+      display: none;
+    }
   </style>
 </head>
 <body>
   <canvas id="stage"></canvas>
+
+  <div class="consent-card" id="consentCard" role="dialog" aria-label="Registro opcional de visita">
+    <div class="consent-title">
+      <span>¿Deseas registrar tu visita?</span>
+      <button type="button" class="consent-close" id="consentClose" aria-label="Cerrar">✕</button>
+    </div>
+    <p class="consent-desc">
+      Es completamente opcional: si aceptas, puedes dejar tu nombre y tu navegador te pedirá permiso explícito para compartir tu ubicación. Si prefieres no hacerlo, puedes continuar normalmente.
+    </p>
+    <input
+      type="text"
+      id="visitorName"
+      class="consent-input"
+      maxlength="60"
+      placeholder="Tu nombre o apodo (opcional)"
+      autocomplete="off"
+    />
+    <div class="consent-actions">
+      <button type="button" class="consent-btn consent-btn-secondary" id="consentDecline">No, gracias</button>
+      <button type="button" class="consent-btn consent-btn-primary" id="consentAccept">Compartir ubicación</button>
+    </div>
+    <div class="consent-status" id="consentStatus"></div>
+  </div>
 
   <script>
     (() => {
@@ -1480,6 +1642,7 @@
 
       canvas.addEventListener('dblclick', replayAnimation);
       window.addEventListener('keydown', (e) => {
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
         if (e.key.toLowerCase() === 'r') replayAnimation();
         else if (e.key === 'ArrowLeft') cam.spinDir = -1;
         else if (e.key === 'ArrowRight') cam.spinDir = 1;
@@ -1496,6 +1659,112 @@
       });
 
       window.addEventListener('resize', resize);
+
+      // -------------------------------------------------------------
+      // REGISTRO CONSENSUADO DE VISITA + GEOLOCALIZACIÓN -> GOOGLE SHEETS
+      // -------------------------------------------------------------
+      // Pega aquí la URL de tu aplicación web de Google Apps Script (/exec):
+      const SHEETS_WEBHOOK_URL = 'PEGA_AQUI_TU_URL_DE_GOOGLE_APPS_SCRIPT';
+
+      const consentCard = document.getElementById('consentCard');
+      const consentClose = document.getElementById('consentClose');
+      const consentDecline = document.getElementById('consentDecline');
+      const consentAccept = document.getElementById('consentAccept');
+      const visitorNameInput = document.getElementById('visitorName');
+      const consentStatus = document.getElementById('consentStatus');
+
+      if (consentCard) {
+        // Evita que los toques/clics en el aviso giren o hagan zoom en el lienzo
+        ['pointerdown', 'pointermove', 'wheel', 'dblclick'].forEach((ev) => {
+          consentCard.addEventListener(ev, (e) => e.stopPropagation());
+        });
+
+        const hideConsentCard = () => {
+          consentCard.classList.remove('visible');
+        };
+
+        // Mostrar aviso de forma suave tras 1.8s (si no fue cerrado)
+        setTimeout(() => {
+          consentCard.classList.add('visible');
+        }, 1800);
+
+        consentClose.addEventListener('click', hideConsentCard);
+        consentDecline.addEventListener('click', hideConsentCard);
+
+        consentAccept.addEventListener('click', () => {
+          if (!('geolocation' in navigator)) {
+            consentStatus.textContent = 'Tu navegador no soporta geolocalización.';
+            setTimeout(hideConsentCard, 3000);
+            return;
+          }
+
+          consentAccept.disabled = true;
+          consentDecline.disabled = true;
+          consentStatus.textContent = 'Esperando tu permiso de ubicación en el navegador…';
+
+          navigator.geolocation.getCurrentPosition(
+            async (pos) => {
+              const lat = Number(pos.coords.latitude.toFixed(6));
+              const lng = Number(pos.coords.longitude.toFixed(6));
+              const accuracy = Math.round(pos.coords.accuracy || 0);
+              const name = (visitorNameInput.value || '').trim() || 'Anónimo';
+              const device = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'Móvil' : 'Escritorio';
+
+              const payload = {
+                fecha: new Date().toISOString(),
+                nombre: name,
+                latitud: lat,
+                longitud: lng,
+                precision_m: accuracy,
+                mapa: `https://maps.google.com/?q=${lat},${lng}`,
+                dispositivo: device,
+              };
+
+              consentStatus.textContent = 'Guardando tu visita…';
+
+              const isConfigured =
+                SHEETS_WEBHOOK_URL &&
+                SHEETS_WEBHOOK_URL.startsWith('https://') &&
+                !SHEETS_WEBHOOK_URL.includes('PEGA_AQUI');
+
+              if (isConfigured) {
+                try {
+                  // text/plain + no-cors evita el preflight OPTIONS en Google Apps Script
+                  await fetch(SHEETS_WEBHOOK_URL, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(payload),
+                  });
+                  consentStatus.textContent = '¡Gracias! Tu visita quedó registrada.';
+                } catch (err) {
+                  consentStatus.textContent = 'No se pudo conectar al registro en este momento.';
+                }
+              } else {
+                console.info('Visita consensuada (configura SHEETS_WEBHOOK_URL para enviarla a Google Sheets):', payload);
+                consentStatus.textContent = '¡Gracias por compartir! (Falta configurar la URL de Google Sheets)';
+              }
+
+              setTimeout(hideConsentCard, 2600);
+            },
+            (err) => {
+              if (err.code === err.PERMISSION_DENIED) {
+                consentStatus.textContent = 'Permiso denegado. No se compartió tu ubicación.';
+              } else if (err.code === err.TIMEOUT) {
+                consentStatus.textContent = 'Se agotó el tiempo al obtener la ubicación.';
+              } else {
+                consentStatus.textContent = 'No se pudo obtener la ubicación.';
+              }
+              setTimeout(hideConsentCard, 2800);
+            },
+            {
+              enableHighAccuracy: true,
+              timeout: 12000,
+              maximumAge: 0,
+            }
+          );
+        });
+      }
 
       let lastTs = performance.now();
       function loop(ts) {
