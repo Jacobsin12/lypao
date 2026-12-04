@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Cascada ASCII — Tulipanes y Lirios en Jarrón</title>
+  <title>Cascada ASCII — Ramo de Tulipanes y Lirios en Jarrón</title>
   <style>
     * {
       box-sizing: border-box;
@@ -61,7 +61,6 @@
       let cellW = 6;
       let cellH = 10;
 
-      // Per-frame 3D buffers
       let zBuf = new Float32Array(0);
       let rBuf = new Uint8Array(0);
       let gBuf = new Uint8Array(0);
@@ -69,10 +68,10 @@
       let cBuf = new Uint8Array(0);
       let flashBuf = new Float32Array(0);
 
-      // Interactive camera state (smoothly damped for silky drag & zoom)
+      // Interactive camera (drag to rotate 360°, wheel/pinch to zoom in & out)
       const cam = {
-        yaw: 0.16,
-        targetYaw: 0.16,
+        yaw: 0.14,
+        targetYaw: 0.14,
         pitch: 0.15,
         targetPitch: 0.15,
         zoom: 1.0,
@@ -81,18 +80,22 @@
         lastX: 0,
         lastY: 0,
         userRotated: false,
+        userZoomed: false,
       };
 
-      // Multi-touch pinch support
       const activePointers = new Map();
       let lastPinchDist = 0;
 
-      // Starfield & falling waterfall particles
       let stars = [];
       let splashDrops = [];
 
       let simTime = 0;
       let buildTime = 0;
+
+      // Smoothed waterfall impact point so the stream glides organically between flowers
+      let smoothImpactX = 0;
+      let smoothImpactY = 0;
+      let impactInit = false;
 
       function clamp(v, a, b) {
         return v < a ? a : v > b ? b : v;
@@ -144,35 +147,45 @@
         return s - Math.floor(s);
       }
 
+      function computeBoundsY(verts) {
+        let minY = 1e9, maxY = -1e9;
+        for (let i = 1; i < verts.length; i += STRIDE) {
+          const y = verts[i];
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+        return [minY, maxY];
+      }
+
       // -------------------------------------------------------------
       // CURVED STEM INTO VASE NECK
       // -------------------------------------------------------------
       function appendVaseStem(verts, headX, headY, headZ, neckX, neckZ, baseX, baseZ, radius, detail) {
-        const neckY = -1.05;
-        const baseY = -2.62;
-        const steps = Math.round(44 * detail);
-        const radSteps = Math.round(10 * detail);
+        const neckY = -1.04;
+        const baseY = -2.42;
+        const steps = Math.round(38 * detail);
+        const radSteps = Math.round(9 * detail);
 
         for (let i = 0; i <= steps; i++) {
           const t = i / steps;
           let cx, cy, cz;
-          if (t < 0.62) {
-            const u = t / 0.62;
-            const ctrlX = headX * 0.62 + neckX * 0.38;
-            const ctrlY = headY * 0.45 + neckY * 0.55;
-            const ctrlZ = headZ * 0.62 + neckZ * 0.38;
+          if (t < 0.66) {
+            const u = t / 0.66;
+            const ctrlX = headX * 0.60 + neckX * 0.40;
+            const ctrlY = headY * 0.44 + neckY * 0.56;
+            const ctrlZ = headZ * 0.60 + neckZ * 0.40;
             const omt = 1 - u;
             cx = omt * omt * headX + 2 * omt * u * ctrlX + u * u * neckX;
             cy = omt * omt * headY + 2 * omt * u * ctrlY + u * u * neckY;
             cz = omt * omt * headZ + 2 * omt * u * ctrlZ + u * u * neckZ;
           } else {
-            const u = (t - 0.62) / 0.38;
+            const u = (t - 0.66) / 0.34;
             cx = neckX + (baseX - neckX) * u;
             cy = neckY + (baseY - neckY) * u;
             cz = neckZ + (baseZ - neckZ) * u;
           }
 
-          const submerged = cy < -1.12;
+          const submerged = cy < -1.10;
           const swayW = submerged ? 0.0 : clamp((cy - neckY) / Math.max(0.5, headY - neckY), 0, 1);
           const rad = radius * (1 + 0.14 * t);
 
@@ -198,18 +211,20 @@
       }
 
       // -------------------------------------------------------------
-      // 3D CRYSTAL / CERAMIC VASE (JARRÓN)
+      // DYNAMIC 3D CRYSTAL / CERAMIC VASE (scales with flower count!)
       // -------------------------------------------------------------
+      const VASE_ANCHOR_Y = -0.96;
+
       function buildVase(detail = 1.0) {
         const verts = [];
-        const yMin = -2.85;
-        const yMax = -0.92;
+        const yMin = -2.82;
+        const yMax = -0.90;
         const ySteps = Math.round(58 * detail);
         const aSteps = Math.round(64 * detail);
 
         function vaseRadius(u) {
-          const base = 0.54;
-          const belly = 0.58 * Math.sin(Math.pow(clamp(u / 0.72, 0, 1), 0.78) * Math.PI);
+          const base = 0.56;
+          const belly = 0.62 * Math.sin(Math.pow(clamp(u / 0.72, 0, 1), 0.78) * Math.PI);
           const neckPinch = -0.14 * Math.exp(-Math.pow((u - 0.80) / 0.11, 2));
           const rimFlare = 0.24 * Math.pow(Math.max(0, (u - 0.76) / 0.24), 2.0);
           return base + belly + neckPinch + rimFlare;
@@ -226,7 +241,7 @@
           for (let ia = 0; ia < aSteps; ia++) {
             const a = (ia / aSteps) * Math.PI * 2;
             const ca = Math.cos(a), sa = Math.sin(a);
-            const flute = 0.022 * Math.sin(a * 16) * Math.sin(u * Math.PI);
+            const flute = 0.024 * Math.sin(a * 16) * Math.sin(u * Math.PI);
             const r = r0 + flute;
             const n = normalize3(ca, -drdy * 0.72, sa);
 
@@ -250,7 +265,7 @@
         }
 
         for (let ir = 1; ir <= 8; ir++) {
-          const r = (ir / 8) * 0.54;
+          const r = (ir / 8) * 0.56;
           for (let ia = 0; ia < 32; ia++) {
             const a = (ia / 32) * Math.PI * 2;
             const px = r * Math.cos(a), pz = r * Math.sin(a);
@@ -258,7 +273,13 @@
           }
         }
 
-        return { data: new Float32Array(verts), phase: 0.0, isVase: true };
+        return {
+          data: new Float32Array(verts),
+          phase: 0.0,
+          isVase: true,
+          minY: yMin,
+          maxY: yMax,
+        };
       }
 
       // -------------------------------------------------------------
@@ -282,8 +303,10 @@
           baseZ = 0.0,
           withLeaves = true,
           leafSide = 1,
-          detail = 1.0,
+          detail = 0.85,
           phase = 0.0,
+          startTime = 0.8,
+          duration = 2.4,
         } = opts;
 
         const verts = [];
@@ -303,8 +326,8 @@
           );
         }
 
-        const uSteps = Math.round(42 * detail);
-        const vSteps = Math.round(26 * detail);
+        const uSteps = Math.round(38 * detail);
+        const vSteps = Math.round(24 * detail);
 
         function tulipPetalPos(u, v, theta0, isOuter, bloomDelta) {
           const H = 1.56;
@@ -354,20 +377,20 @@
           }
         }
 
-        appendVaseStem(verts, offsetX, offsetY + 0.04, offsetZ, neckX, neckZ, baseX, baseZ, 0.068 * scale, detail);
+        appendVaseStem(verts, offsetX, offsetY + 0.04, offsetZ, neckX, neckZ, baseX, baseZ, 0.065 * scale, detail);
 
         if (withLeaves) {
-          const lUSteps = Math.round(40 * detail);
-          const lVSteps = Math.round(16 * detail);
-          const baseAng = leafSide > 0 ? 0.22 : Math.PI - 0.22;
+          const lUSteps = Math.round(34 * detail);
+          const lVSteps = Math.round(14 * detail);
+          const baseAng = leafSide > 0 ? 0.25 : Math.PI - 0.25;
           const leafLen = 1.95 * scale;
 
           for (let iu = 0; iu <= lUSteps; iu++) {
             const u = iu / lUSteps;
             for (let iv = 0; iv <= lVSteps; iv++) {
               const v = (iv / lVSteps) * 2 - 1;
-              const reach = 0.22 + leafLen * (0.62 * u + 0.28 * u * u);
-              const ly = -1.06 + leafLen * (0.95 * u - 0.62 * u * u);
+              const reach = 0.24 + leafLen * (0.64 * u + 0.28 * u * u);
+              const ly = -1.04 + leafLen * (0.95 * u - 0.62 * u * u);
               const w = 0.26 * Math.sin(Math.pow(u, 0.62) * Math.PI);
               const trough = 0.07 * (1 - v * v) * Math.sin(u * Math.PI);
               const twist = baseAng + 0.28 * u * leafSide;
@@ -383,7 +406,19 @@
           }
         }
 
-        return { data: new Float32Array(verts), phase, isVase: false };
+        const [minY, maxY] = computeBoundsY(verts);
+        return {
+          data: new Float32Array(verts),
+          phase,
+          isVase: false,
+          startTime,
+          duration,
+          headX: offsetX,
+          headY: offsetY + 0.65 * scale,
+          headZ: offsetZ,
+          minY,
+          maxY,
+        };
       }
 
       // -------------------------------------------------------------
@@ -407,8 +442,10 @@
           neckZ = 0.0,
           baseX = 0.0,
           baseZ = 0.0,
-          detail = 1.0,
+          detail = 0.84,
           phase = 0.0,
+          startTime = 3.5,
+          duration = 2.4,
         } = opts;
 
         const verts = [];
@@ -428,13 +465,13 @@
           );
         }
 
-        const uSteps = Math.round(48 * detail);
-        const vSteps = Math.round(28 * detail);
+        const uSteps = Math.round(42 * detail);
+        const vSteps = Math.round(24 * detail);
 
         function lilyPetalPos(u, v, theta0, isOuter, bloomDelta) {
           const open = 1.0 + bloomDelta * 0.18;
           const recurve = Math.pow(Math.max(0, u - 0.62) / 0.38, 2.0);
-          const r = 0.06 + (1.60 * open) * Math.pow(u, 1.04) - 0.12 * recurve;
+          const r = 0.06 + (1.58 * open) * Math.pow(u, 1.04) - 0.12 * recurve;
           const y = 0.96 * Math.sin(u * Math.PI * 0.74) - 0.34 * recurve * open + (isOuter ? -0.05 : 0.045) * u;
           const maxW = isOuter ? 0.42 : 0.50;
           const w = maxW * Math.sin(Math.pow(u, 0.62) * Math.PI) * (1.0 - 0.18 * u * u);
@@ -493,18 +530,18 @@
           const tx = -sa, tz = ca;
           let tipX = 0, tipY = 0, tipZ = 0;
 
-          for (let i = 0; i <= 18; i++) {
-            const t = i / 18;
+          for (let i = 0; i <= 16; i++) {
+            const t = i / 16;
             const r = 0.04 + 0.52 * Math.pow(t, 1.35);
             const y = 0.06 + 1.18 * Math.sin(t * Math.PI * 0.56);
             const x = r * ca, z = r * sa;
-            if (i === 18) { tipX = x; tipY = y; tipZ = z; }
+            if (i === 16) { tipX = x; tipY = y; tipZ = z; }
             const col = mixColor([145, 225, 130], [248, 240, 225], smoothstep(0.15, 0.8, t));
             pushHeadVert(x, y, z, ca, 0.6, sa, col, 0.95, 1.0, ca * 0.08 * t, 0.03 * t, sa * 0.08 * t);
           }
 
-          for (let a = -5; a <= 5; a++) {
-            const at = a / 5;
+          for (let a = -4; a <= 4; a++) {
+            const at = a / 4;
             for (let ar = 0; ar < 6; ar++) {
               const phi = (ar / 6) * Math.PI * 2;
               const rad = 0.044 * Math.sqrt(Math.max(0.05, 1 - at * at));
@@ -517,25 +554,25 @@
           }
         }
 
-        for (let i = 0; i <= 16; i++) {
-          const t = i / 16;
+        for (let i = 0; i <= 14; i++) {
+          const t = i / 14;
           const col = mixColor([118, 224, 120], [225, 250, 195], t);
           pushHeadVert(0.07 * t * t, 0.06 + t * 1.34, 0.035 * t * t, 0.3, 0.9, 0.3, col, 1.0, 1.0);
         }
 
-        appendVaseStem(verts, offsetX, offsetY, offsetZ, neckX, neckZ, baseX, baseZ, 0.064 * scale, detail);
+        appendVaseStem(verts, offsetX, offsetY, offsetZ, neckX, neckZ, baseX, baseZ, 0.062 * scale, detail);
 
-        const lUSteps = Math.round(24 * detail);
-        const lVSteps = Math.round(10 * detail);
+        const lUSteps = Math.round(22 * detail);
+        const lVSteps = Math.round(9 * detail);
         for (let li = 0; li < 2; li++) {
           const ang = yawOffset + (li === 0 ? 0.8 : -2.2);
           const ca = Math.cos(ang), sa = Math.sin(ang);
           const tx = -sa, tz = ca;
           const anchorT = li === 0 ? 0.45 : 0.65;
           const ax = offsetX * (1 - anchorT) + neckX * anchorT;
-          const ay = offsetY * (1 - anchorT) + (-1.05) * anchorT;
+          const ay = offsetY * (1 - anchorT) + (-1.04) * anchorT;
           const az = offsetZ * (1 - anchorT) + neckZ * anchorT;
-          const len = 0.92 * scale;
+          const len = 0.90 * scale;
 
           for (let iu = 0; iu <= lUSteps; iu++) {
             const u = iu / lUSteps;
@@ -552,127 +589,251 @@
           }
         }
 
-        return { data: new Float32Array(verts), phase, isVase: false };
+        const [minY, maxY] = computeBoundsY(verts);
+        return {
+          data: new Float32Array(verts),
+          phase,
+          isVase: false,
+          startTime,
+          duration,
+          headX: offsetX,
+          headY: offsetY + 0.45 * scale,
+          headZ: offsetZ,
+          minY,
+          maxY,
+        };
       }
 
       // -------------------------------------------------------------
-      // COMPLETE BOUQUET IN VASE
+      // STAGED 9-FLOWER BOUQUET + DYNAMICALLY GROWING VASE
+      // Flower 1 -> lone tulip (no vase)
+      // Flower 2 -> lily joins (still no vase)
+      // Flower 3 -> 3rd flower blooms AND small vase begins to form!
+      // Flowers 4..9 -> more tulips & lilies bloom as the vase grows larger!
       // -------------------------------------------------------------
-      const sceneMeshes = [
-        buildVase(1.05),
+      const vaseMesh = buildVase(1.0);
+
+      const flowerMeshes = [
+        // 1. Primera flor SOLA (sin jarra): Tulipán rojo-coral central
+        buildTulip({
+          baseColor: [242, 46, 88],
+          tipColor: [255, 206, 194],
+          heartColor: [255, 218, 98],
+          scale: 0.96,
+          tiltX: 0.14,
+          tiltZ: -0.04,
+          yawOffset: 0.25,
+          offsetX: 0.04,
+          offsetY: 1.05,
+          offsetZ: 0.14,
+          neckX: 0.01,
+          neckZ: 0.02,
+          baseX: -0.03,
+          baseZ: -0.02,
+          withLeaves: true,
+          leafSide: 1,
+          detail: 0.90,
+          phase: 0.0,
+          startTime: 0.9,
+          duration: 2.5,
+        }),
+        // 2. Segunda flor (aún sin jarra): Lirio Stargazer rosado a la izquierda
         buildLily({
           petalCenter: [250, 74, 142],
           petalEdge: [255, 248, 255],
           throatColor: [115, 242, 132],
           antherColor: [255, 178, 42],
-          scale: 0.90,
+          scale: 0.88,
           headTiltX: 0.56,
           headTiltZ: 0.22,
-          yawOffset: -0.22,
-          offsetX: -1.35,
-          offsetY: 1.05,
-          offsetZ: 0.22,
-          neckX: -0.18,
-          neckZ: 0.06,
-          baseX: 0.24,
-          baseZ: -0.08,
-          detail: 0.95,
-          phase: 0.0,
+          yawOffset: -0.25,
+          offsetX: -1.24,
+          offsetY: 1.18,
+          offsetZ: 0.20,
+          neckX: -0.10,
+          neckZ: 0.04,
+          baseX: 0.12,
+          baseZ: -0.05,
+          detail: 0.86,
+          phase: 1.1,
+          startTime: 3.6,
+          duration: 2.5,
         }),
-        buildTulip({
-          baseColor: [242, 48, 88],
-          tipColor: [255, 206, 194],
-          heartColor: [255, 218, 98],
-          scale: 0.98,
-          tiltX: 0.14,
-          tiltZ: -0.22,
-          yawOffset: 0.42,
-          offsetX: 1.28,
-          offsetY: 0.92,
-          offsetZ: 0.24,
-          neckX: 0.18,
-          neckZ: 0.05,
-          baseX: -0.22,
-          baseZ: -0.06,
-          withLeaves: true,
-          leafSide: 1,
-          detail: 0.96,
-          phase: 1.35,
-        }),
+        // 3. Tercera flor (AQUÍ empieza a formarse la jarra pequeña): Lirio Blanco-Dorado a la derecha
         buildLily({
           petalCenter: [252, 222, 146],
           petalEdge: [255, 253, 248],
           throatColor: [120, 244, 140],
           freckleColor: [222, 128, 46],
           antherColor: [255, 162, 34],
-          scale: 0.84,
-          headTiltX: 0.48,
-          headTiltZ: -0.05,
-          yawOffset: 0.52,
-          offsetX: 0.04,
-          offsetY: 1.88,
-          offsetZ: -0.42,
-          neckX: 0.02,
-          neckZ: -0.12,
-          baseX: -0.04,
-          baseZ: 0.14,
-          detail: 0.9,
-          phase: 2.5,
+          scale: 0.86,
+          headTiltX: 0.52,
+          headTiltZ: -0.20,
+          yawOffset: 0.42,
+          offsetX: 1.26,
+          offsetY: 1.12,
+          offsetZ: 0.18,
+          neckX: 0.11,
+          neckZ: 0.03,
+          baseX: -0.12,
+          baseZ: -0.04,
+          detail: 0.86,
+          phase: 2.2,
+          startTime: 6.3,
+          duration: 2.5,
         }),
+        // 4. Cuarta flor (la jarra crece): Tulipán Rosa-Fucsia frontal-izquierda
         buildTulip({
-          baseColor: [250, 96, 152],
+          baseColor: [250, 96, 156],
           tipColor: [255, 236, 244],
           heartColor: [255, 224, 130],
           scale: 0.82,
-          tiltX: 0.24,
-          tiltZ: 0.14,
+          tiltX: 0.26,
+          tiltZ: 0.16,
           yawOffset: 1.05,
-          offsetX: -0.42,
-          offsetY: 0.12,
-          offsetZ: 0.58,
-          neckX: -0.08,
-          neckZ: 0.14,
-          baseX: 0.10,
-          baseZ: -0.16,
+          offsetX: -0.58,
+          offsetY: 0.22,
+          offsetZ: 0.62,
+          neckX: -0.14,
+          neckZ: 0.12,
+          baseX: 0.16,
+          baseZ: -0.14,
           withLeaves: true,
           leafSide: -1,
-          detail: 0.9,
-          phase: 3.7,
+          detail: 0.82,
+          phase: 3.1,
+          startTime: 8.9,
+          duration: 2.3,
         }),
+        // 5. Quinta flor (la jarra crece): Tulipán Coral-Ámbar frontal-derecha
         buildTulip({
-          baseColor: [246, 104, 72],
-          tipColor: [255, 226, 172],
-          heartColor: [255, 216, 86],
-          scale: 0.78,
-          tiltX: 0.22,
-          tiltZ: -0.16,
+          baseColor: [246, 108, 68],
+          tipColor: [255, 228, 172],
+          heartColor: [255, 218, 86],
+          scale: 0.80,
+          tiltX: 0.24,
+          tiltZ: -0.18,
           yawOffset: -0.85,
-          offsetX: 0.56,
-          offsetY: 0.06,
-          offsetZ: 0.52,
-          neckX: 0.10,
-          neckZ: 0.12,
-          baseX: -0.12,
-          baseZ: -0.14,
+          offsetX: 0.66,
+          offsetY: 0.18,
+          offsetZ: 0.58,
+          neckX: 0.15,
+          neckZ: 0.11,
+          baseX: -0.16,
+          baseZ: -0.13,
           withLeaves: false,
-          detail: 0.88,
+          detail: 0.82,
+          phase: 4.0,
+          startTime: 9.8,
+          duration: 2.3,
+        }),
+        // 6. Sexta flor (la jarra crece más): Gran Lirio Real coronando arriba al centro
+        buildLily({
+          petalCenter: [244, 108, 188],
+          petalEdge: [255, 246, 255],
+          throatColor: [118, 244, 138],
+          freckleColor: [165, 32, 92],
+          antherColor: [255, 184, 52],
+          scale: 0.86,
+          headTiltX: 0.44,
+          headTiltZ: -0.04,
+          yawOffset: 0.72,
+          offsetX: -0.08,
+          offsetY: 2.15,
+          offsetZ: -0.45,
+          neckX: -0.02,
+          neckZ: -0.14,
+          baseX: 0.04,
+          baseZ: 0.16,
+          detail: 0.82,
           phase: 4.9,
+          startTime: 11.7,
+          duration: 2.4,
+        }),
+        // 7. Séptima flor: Tulipán Carmesí profundo exterior izquierdo
+        buildTulip({
+          baseColor: [216, 36, 98],
+          tipColor: [255, 178, 210],
+          heartColor: [255, 206, 98],
+          scale: 0.84,
+          tiltX: 0.20,
+          tiltZ: 0.34,
+          yawOffset: 1.55,
+          offsetX: -1.86,
+          offsetY: 0.44,
+          offsetZ: -0.18,
+          neckX: -0.24,
+          neckZ: -0.06,
+          baseX: 0.28,
+          baseZ: 0.08,
+          withLeaves: true,
+          leafSide: -1,
+          detail: 0.80,
+          phase: 5.7,
+          startTime: 12.6,
+          duration: 2.3,
+        }),
+        // 8. Octava flor: Lirio Dorado-Durazno exterior derecho
+        buildLily({
+          petalCenter: [252, 162, 98],
+          petalEdge: [255, 248, 232],
+          throatColor: [122, 238, 132],
+          freckleColor: [198, 76, 36],
+          antherColor: [255, 198, 52],
+          scale: 0.80,
+          headTiltX: 0.50,
+          headTiltZ: -0.32,
+          yawOffset: -0.62,
+          offsetX: 1.88,
+          offsetY: 0.56,
+          offsetZ: -0.22,
+          neckX: 0.25,
+          neckZ: -0.06,
+          baseX: -0.28,
+          baseZ: 0.08,
+          detail: 0.80,
+          phase: 6.4,
+          startTime: 14.3,
+          duration: 2.4,
+        }),
+        // 9. Novena flor (jarrón en su tamaño máximo): Tulipán Lavanda-Rosa atrás-derecha
+        buildTulip({
+          baseColor: [214, 112, 235],
+          tipColor: [255, 236, 255],
+          heartColor: [255, 232, 138],
+          scale: 0.82,
+          tiltX: 0.14,
+          tiltZ: -0.16,
+          yawOffset: -1.4,
+          offsetX: 0.94,
+          offsetY: 1.88,
+          offsetZ: -0.56,
+          neckX: 0.16,
+          neckZ: -0.18,
+          baseX: -0.18,
+          baseZ: 0.20,
+          withLeaves: true,
+          leafSide: 1,
+          detail: 0.80,
+          phase: 7.2,
+          startTime: 15.2,
+          duration: 2.3,
         }),
       ];
 
       // -------------------------------------------------------------
-      // TWINKLING NIGHT SKY STARS + WATERFALL SPLASH DROPLETS
+      // TWINKLING STARFIELD & WATERFALL SPLASH DROPLETS
       // -------------------------------------------------------------
       function initStars() {
         stars = [];
-        const count = Math.min(260, Math.max(110, Math.floor((width * height) / 4800)));
+        const count = Math.min(260, Math.max(115, Math.floor((width * height) / 4700)));
         for (let i = 0; i < count; i++) {
           const depth = 0.2 + Math.random() * 0.8;
           const tintRoll = Math.random();
           let color;
-          if (tintRoll < 0.55) color = [205, 225, 255];      // moonlit ice-white
-          else if (tintRoll < 0.82) color = [135, 185, 245]; // cool starlight blue
-          else color = [255, 232, 188];                      // warm golden star
+          if (tintRoll < 0.55) color = [205, 225, 255];
+          else if (tintRoll < 0.82) color = [135, 185, 245];
+          else color = [255, 232, 188];
 
           stars.push({
             u: Math.random(),
@@ -686,12 +847,12 @@
         }
 
         splashDrops = [];
-        for (let i = 0; i < 42; i++) {
+        for (let i = 0; i < 46; i++) {
           splashDrops.push({
             angle: Math.random() * Math.PI * 2,
-            speed: 0.35 + Math.random() * 1.1,
+            speed: 0.35 + Math.random() * 1.15,
             life: Math.random(),
-            maxLife: 0.6 + Math.random() * 1.1,
+            maxLife: 0.55 + Math.random() * 1.05,
             yOff: (Math.random() - 0.5) * 0.4,
           });
         }
@@ -725,174 +886,266 @@
       }
 
       // -------------------------------------------------------------
-      // RENDER STARFIELD + FOCUSED POURING WATERFALL + 3D BOUQUET
+      // HELPER: PROJECT A MESH INTO Z/COLOR/ASCII BUFFERS
       // -------------------------------------------------------------
       const L1 = normalize3(0.42, 0.72, 0.68);
       const L2 = normalize3(-0.68, 0.28, -0.52);
 
-      // World Y range of the entire vase + bouquet: [-2.85 .. +2.95]
-      const WORLD_Y_MIN = -2.90;
-      const WORLD_Y_MAX = 3.10;
-      const BUILD_DURATION = 9.0; // seconds for the waterfall to sculpt vase -> stems -> bouquet
+      function projectMesh(mesh, progress, opts) {
+        if (progress <= 0.001) return;
 
+        const {
+          cyaw, syaw, cpitch, spitch,
+          camDist, lookY, fov, cx, cy,
+          globalBloom,
+          scaleXZ = 1.0,
+          scaleY = 1.0,
+          anchorY = 0.0,
+        } = opts;
+
+        const data = mesh.data;
+        const phase = mesh.phase;
+        const isVase = mesh.isVase;
+
+        const swayX = isVase ? 0 : (Math.sin(simTime * 1.1 + phase) * 0.08 + Math.sin(simTime * 2.1 + phase) * 0.02);
+        const swayZ = isVase ? 0 : (Math.cos(simTime * 0.88 + phase) * 0.055);
+        const localBloom = 0.5 + 0.5 * Math.sin(simTime * 0.85 + phase * 0.6);
+
+        const eased = 1 - Math.pow(1 - progress, 1.35);
+        const growthY = mesh.minY - 0.1 + (mesh.maxY - mesh.minY + 0.45) * eased;
+
+        for (let i = 0; i < data.length; i += STRIDE) {
+          const rawX = data[i];
+          const rawY = data[i + 1];
+          const rawZ = data[i + 2];
+          const noise = data[i + 14];
+
+          // Organic 3D crystallization frontier per flower / vase
+          const organicLimit = growthY + (noise - 0.5) * 0.36;
+          if (progress < 1.0 && rawY > organicLimit) continue;
+
+          const distFromEdge = organicLimit - rawY;
+          const formAlpha = progress >= 1.0 ? 1.0 : smoothstep(0.0, 0.48, distFromEdge);
+          const edgeSpark = progress >= 1.0 ? 0.0 : Math.exp(-Math.pow(distFromEdge / 0.22, 2));
+
+          const swayW = data[i + 10];
+          const bloomAmt = (localBloom * 0.42 + globalBloom * 0.22) * formAlpha;
+          const condense = (1 - formAlpha) * 0.28;
+
+          let x, y, z;
+          if (isVase) {
+            x = rawX * scaleXZ;
+            y = anchorY + (rawY - anchorY) * scaleY - lookY;
+            z = rawZ * scaleXZ;
+          } else {
+            x = rawX + data[i + 11] * bloomAmt + swayX * swayW * swayW;
+            y = rawY + condense * 0.35 + data[i + 12] * bloomAmt - lookY;
+            z = rawZ + data[i + 13] * bloomAmt + swayZ * swayW * swayW;
+          }
+
+          const nx = data[i + 3], ny = data[i + 4], nz = data[i + 5];
+
+          const rx = x * cyaw + z * syaw;
+          const rz1 = -x * syaw + z * cyaw;
+          const ry = y * cpitch - rz1 * spitch;
+          const rz = y * spitch + rz1 * cpitch;
+
+          const depth = camDist - rz;
+          if (depth <= 0.6) continue;
+
+          const invD = fov / depth;
+          const colIdx = Math.floor((cx + rx * invD) / cellW);
+          const rowIdx = Math.floor((cy - ry * invD) / cellH);
+          if (colIdx < 0 || colIdx >= cols || rowIdx < 0 || rowIdx >= rows) continue;
+
+          const cell = rowIdx * cols + colIdx;
+          if (rz <= zBuf[cell]) continue;
+
+          const rnx = nx * cyaw + nz * syaw;
+          const rnz1 = -nx * syaw + nz * cyaw;
+          const rny = ny * cpitch - rnz1 * spitch;
+          const rnz = ny * spitch + rnz1 * cpitch;
+
+          let fnx = rnx, fny = rny, fnz = rnz;
+          if (fnz < 0) {
+            fnx = -fnx; fny = -fny; fnz = -fnz;
+          }
+
+          const ndl1 = Math.max(0, fnx * L1[0] + fny * L1[1] + fnz * L1[2]);
+          const ndl2 = Math.max(0, fnx * L2[0] + fny * L2[1] + fnz * L2[2]);
+          const ndv = clamp(fnz, 0, 1);
+
+          const rim = Math.pow(1 - ndv, isVase ? 2.0 : 2.35);
+          const sss = Math.pow(1 - ndv, 1.5) * 0.26 + Math.max(0, -(fnx * L1[0] + fny * L1[1] + fnz * L1[2])) * 0.20;
+
+          const hx = L1[0], hy = L1[1], hz = L1[2] + 1;
+          const hl = Math.hypot(hx, hy, hz) || 1;
+          const ndh = Math.max(0, (fnx * hx + fny * hy + fnz * hz) / hl);
+          const spec = Math.pow(ndh, isVase ? 32 : 20) * (isVase ? 0.84 : 0.58);
+
+          const ao = data[i + 9];
+          const diffuse = (0.22 + 0.94 * ndl1 + 0.30 * ndl2 + sss) * ao;
+          const fog = clamp(1.22 - depth / (camDist * 1.58), 0.42, 1.12);
+
+          let cr = data[i + 6] * diffuse + 255 * spec + (isVase ? 78 : 42) * rim;
+          let cg = data[i + 7] * diffuse + 248 * spec + (isVase ? 188 : 148) * rim;
+          let cb = data[i + 8] * diffuse + 240 * spec + (isVase ? 238 : 196) * rim;
+
+          const sf = clamp(1 - ndl1 * 1.3, 0, 1) * 0.25;
+          cr = (cr * (1 - sf) + 20 * sf) * fog;
+          cg = (cg * (1 - sf) + 52 * sf) * fog;
+          cb = (cb * (1 - sf) + 86 * sf) * fog;
+
+          cr = clamp(cr * formAlpha + edgeSpark * 120, 0, 255);
+          cg = clamp(cg * formAlpha + edgeSpark * 195, 0, 255);
+          cb = clamp(cb * formAlpha + edgeSpark * 245, 0, 255);
+
+          const lum = (0.299 * cr + 0.587 * cg + 0.114 * cb) / 255;
+          const charI = Math.min(RAMP_LEN, Math.max(1, Math.floor(Math.pow(lum, 0.82) * RAMP_LEN)));
+
+          zBuf[cell] = rz;
+          rBuf[cell] = cr;
+          gBuf[cell] = cg;
+          bBuf[cell] = cb;
+          cBuf[cell] = charI;
+          flashBuf[cell] = edgeSpark;
+        }
+      }
+
+      // -------------------------------------------------------------
+      // MAIN FRAME RENDER
+      // -------------------------------------------------------------
       function render(dt) {
-        // Smooth camera damping for buttery rotation & zoom
-        cam.yaw += (cam.targetYaw - cam.yaw) * Math.min(1, dt * 10);
-        cam.pitch += (cam.targetPitch - cam.pitch) * Math.min(1, dt * 10);
-        cam.zoom += (cam.targetZoom - cam.zoom) * Math.min(1, dt * 10);
+        // Compute each flower's individual creation progress + total active flower count
+        let activeFlowers = 0;
+        let currentTargetFlower = null;
+        const flowerProgress = new Float32Array(flowerMeshes.length);
 
-        // Very subtle living drift only if user hasn't manually rotated yet
-        const activeYaw = cam.userRotated ? cam.yaw : cam.yaw + 0.16 * Math.sin(simTime * 0.25);
+        for (let i = 0; i < flowerMeshes.length; i++) {
+          const fm = flowerMeshes[i];
+          const p = clamp((buildTime - fm.startTime) / fm.duration, 0, 1);
+          flowerProgress[i] = p;
+          activeFlowers += p;
+          if (p > 0.0 && p < 0.999) {
+            currentTargetFlower = fm;
+          }
+        }
+
+        // Vase appears ONLY starting with the 3rd flower (index 2, startTime = 6.3s)
+        // And scales dynamically: small for 3 flowers -> grand amphora for 9 flowers!
+        const vaseStart = flowerMeshes[2].startTime + 0.25;
+        const vaseProgress = clamp((buildTime - vaseStart) / 2.6, 0, 1);
+
+        // Smooth dynamic vase growth tied directly to number of active flowers (3 -> 9)
+        const vaseGrowthRatio = clamp((activeFlowers - 2.3) / (flowerMeshes.length - 2.3), 0, 1);
+        const vaseScaleXZ = 0.52 + 0.68 * Math.pow(vaseGrowthRatio, 0.88); // 0.52 (tiny) -> 1.20 (grand)
+        const vaseScaleY = 0.64 + 0.46 * Math.pow(vaseGrowthRatio, 0.85);  // 0.64 (short) -> 1.10 (tall)
+
+        // Gentle automatic framing pullback as 1 flower grows into a 9-flower bouquet
+        // (unless the user manually zoomed with wheel/pinch)
+        const autoZoom = 1.24 - 0.30 * smoothstep(1.0, 9.0, activeFlowers);
+        if (!cam.userZoomed) {
+          cam.targetZoom = autoZoom;
+        }
+
+        cam.yaw += (cam.targetYaw - cam.yaw) * Math.min(1, dt * 9);
+        cam.pitch += (cam.targetPitch - cam.pitch) * Math.min(1, dt * 9);
+        cam.zoom += (cam.targetZoom - cam.zoom) * Math.min(1, dt * 5);
+
+        const activeYaw = cam.userRotated ? cam.yaw : cam.yaw + 0.14 * Math.sin(simTime * 0.24);
 
         zBuf.fill(-1e9);
         cBuf.fill(0);
         flashBuf.fill(0);
 
-        const camDist = 9.6 / cam.zoom;
-        const lookY = -0.08;
-        const fov = Math.min(width, height) * 1.15;
+        const camDist = 9.9 / cam.zoom;
+        const lookY = -0.05;
+        const fov = Math.min(width, height) * 1.14;
         const cx = width * 0.5;
         const cy = height * 0.54;
 
         const cyaw = Math.cos(activeYaw), syaw = Math.sin(activeYaw);
         const cpitch = Math.cos(cam.pitch), spitch = Math.sin(cam.pitch);
-
-        // Compute 3D growth frontier rising smoothly from vase base -> top of lilies
-        // Phase 0..0.12: stream pours from top down to vase base before sculpture begins
-        const streamReach = clamp(buildTime / 1.15, 0, 1);
-        const sculptProgress = clamp((buildTime - 0.85) / BUILD_DURATION, 0, 1);
-        const easedSculpt = 1 - Math.pow(1 - sculptProgress, 1.35);
-        const growthY = WORLD_Y_MIN + (WORLD_Y_MAX - WORLD_Y_MIN) * easedSculpt;
-
         const globalBloom = 0.5 + 0.5 * Math.sin(simTime * 0.85);
 
-        // Track where the pouring waterfall stream currently meets the growing plant on screen
-        const impactWorldY = clamp(growthY - 0.25, WORLD_Y_MIN, 2.55);
-        const impRy = (impactWorldY - lookY) * cpitch;
-        const impRz = (impactWorldY - lookY) * spitch;
-        const impDepth = Math.max(0.8, camDist - impRz);
-        const impactScreenY = cy - impRy * (fov / impDepth);
+        const projOpts = {
+          cyaw, syaw, cpitch, spitch,
+          camDist, lookY, fov, cx, cy,
+          globalBloom,
+        };
 
-        // 1. Project 3D Vase + Bouquet (only vertices sculpted by the waterfall so far!)
-        for (let mi = 0; mi < sceneMeshes.length; mi++) {
-          const mesh = sceneMeshes[mi];
-          const data = mesh.data;
-          const phase = mesh.phase;
-          const swayX = mesh.isVase ? 0 : (Math.sin(simTime * 1.1 + phase) * 0.085 + Math.sin(simTime * 2.1 + phase) * 0.022);
-          const swayZ = mesh.isVase ? 0 : (Math.cos(simTime * 0.88 + phase) * 0.055);
-          const localBloom = 0.5 + 0.5 * Math.sin(simTime * 0.85 + phase * 0.6);
+        // 1. Project Vase (only from 3rd flower onward, scaling smoothly as more flowers bloom!)
+        if (vaseProgress > 0.001) {
+          projectMesh(vaseMesh, vaseProgress, {
+            ...projOpts,
+            scaleXZ: vaseScaleXZ,
+            scaleY: vaseScaleY,
+            anchorY: VASE_ANCHOR_Y,
+          });
+        }
 
-          for (let i = 0; i < data.length; i += STRIDE) {
-            const baseY = data[i + 1];
-            const noise = data[i + 14];
-
-            // Organic sculpted frontier in 3D space (stays coherent under any rotation/zoom!)
-            const organicLimit = growthY + (noise - 0.5) * 0.42 - Math.abs(data[i]) * 0.14;
-            if (sculptProgress < 1.0 && baseY > organicLimit) continue;
-
-            // How recently this vertex was materialized by the waterfall (for shimmering crystallization!)
-            const distFromEdge = organicLimit - baseY;
-            const formAlpha = sculptProgress >= 1.0 ? 1.0 : smoothstep(0.0, 0.52, distFromEdge);
-            const edgeSpark = sculptProgress >= 1.0 ? 0.0 : Math.exp(-Math.pow(distFromEdge / 0.24, 2));
-
-            const swayW = data[i + 10];
-            const bloomAmt = (localBloom * 0.42 + globalBloom * 0.22) * formAlpha;
-
-            // Subtle inward condensation as each vertex crystallizes out of the waterfall
-            const condense = (1 - formAlpha) * 0.35;
-            const x = data[i] * (1 - condense * 0.4) + data[i + 11] * bloomAmt + swayX * swayW * swayW;
-            const y = baseY + condense * 0.45 + data[i + 12] * bloomAmt - lookY;
-            const z = data[i + 2] * (1 - condense * 0.4) + data[i + 13] * bloomAmt + swayZ * swayW * swayW;
-
-            const nx = data[i + 3], ny = data[i + 4], nz = data[i + 5];
-
-            const rx = x * cyaw + z * syaw;
-            const rz1 = -x * syaw + z * cyaw;
-            const ry = y * cpitch - rz1 * spitch;
-            const rz = y * spitch + rz1 * cpitch;
-
-            const depth = camDist - rz;
-            if (depth <= 0.6) continue;
-
-            const invD = fov / depth;
-            const colIdx = Math.floor((cx + rx * invD) / cellW);
-            const rowIdx = Math.floor((cy - ry * invD) / cellH);
-            if (colIdx < 0 || colIdx >= cols || rowIdx < 0 || rowIdx >= rows) continue;
-
-            const cell = rowIdx * cols + colIdx;
-            if (rz <= zBuf[cell]) continue;
-
-            const rnx = nx * cyaw + nz * syaw;
-            const rnz1 = -nx * syaw + nz * cyaw;
-            const rny = ny * cpitch - rnz1 * spitch;
-            const rnz = ny * spitch + rnz1 * cpitch;
-
-            let fnx = rnx, fny = rny, fnz = rnz;
-            if (fnz < 0) {
-              fnx = -fnx; fny = -fny; fnz = -fnz;
-            }
-
-            const ndl1 = Math.max(0, fnx * L1[0] + fny * L1[1] + fnz * L1[2]);
-            const ndl2 = Math.max(0, fnx * L2[0] + fny * L2[1] + fnz * L2[2]);
-            const ndv = clamp(fnz, 0, 1);
-
-            const rim = Math.pow(1 - ndv, mesh.isVase ? 2.0 : 2.35);
-            const sss = Math.pow(1 - ndv, 1.5) * 0.26 + Math.max(0, -(fnx * L1[0] + fny * L1[1] + fnz * L1[2])) * 0.20;
-
-            const hx = L1[0], hy = L1[1], hz = L1[2] + 1;
-            const hl = Math.hypot(hx, hy, hz) || 1;
-            const ndh = Math.max(0, (fnx * hx + fny * hy + fnz * hz) / hl);
-            const spec = Math.pow(ndh, mesh.isVase ? 32 : 20) * (mesh.isVase ? 0.82 : 0.58);
-
-            const ao = data[i + 9];
-            const diffuse = (0.22 + 0.94 * ndl1 + 0.30 * ndl2 + sss) * ao;
-            const fog = clamp(1.22 - depth / (camDist * 1.55), 0.42, 1.12);
-
-            let cr = data[i + 6] * diffuse + 255 * spec + (mesh.isVase ? 75 : 42) * rim;
-            let cg = data[i + 7] * diffuse + 248 * spec + (mesh.isVase ? 185 : 148) * rim;
-            let cb = data[i + 8] * diffuse + 240 * spec + (mesh.isVase ? 235 : 196) * rim;
-
-            const sf = clamp(1 - ndl1 * 1.3, 0, 1) * 0.25;
-            cr = (cr * (1 - sf) + 20 * sf) * fog;
-            cg = (cg * (1 - sf) + 52 * sf) * fog;
-            cb = (cb * (1 - sf) + 86 * sf) * fog;
-
-            // Luminous blue-white mist highlight along the active waterfall crystallization edge
-            cr = clamp(cr * formAlpha + edgeSpark * 120, 0, 255);
-            cg = clamp(cg * formAlpha + edgeSpark * 195, 0, 255);
-            cb = clamp(cb * formAlpha + edgeSpark * 245, 0, 255);
-
-            const lum = (0.299 * cr + 0.587 * cg + 0.114 * cb) / 255;
-            const charI = Math.min(RAMP_LEN, Math.max(1, Math.floor(Math.pow(lum, 0.82) * RAMP_LEN)));
-
-            zBuf[cell] = rz;
-            rBuf[cell] = cr;
-            gBuf[cell] = cg;
-            bBuf[cell] = cb;
-            cBuf[cell] = charI;
-            flashBuf[cell] = edgeSpark;
+        // 2. Project Flowers (1 -> 2 -> 3+vase -> 4..9!)
+        for (let i = 0; i < flowerMeshes.length; i++) {
+          if (flowerProgress[i] > 0.001) {
+            projectMesh(flowerMeshes[i], flowerProgress[i], projOpts);
           }
         }
 
-        // Clear canvas to pitch black night sky
+        // Determine where the pouring ASCII waterfall aims on screen
+        let aimWorldX = 0.0;
+        let aimWorldY = 2.05;
+        let aimWorldZ = 0.0;
+
+        if (buildTime < flowerMeshes[0].startTime) {
+          aimWorldX = flowerMeshes[0].headX;
+          aimWorldY = flowerMeshes[0].minY;
+          aimWorldZ = flowerMeshes[0].headZ;
+        } else if (currentTargetFlower !== null) {
+          const idx = flowerMeshes.indexOf(currentTargetFlower);
+          const p = flowerProgress[idx];
+          aimWorldX = currentTargetFlower.headX;
+          aimWorldY = currentTargetFlower.minY + (currentTargetFlower.maxY - currentTargetFlower.minY) * p;
+          aimWorldZ = currentTargetFlower.headZ;
+        } else {
+          // All 9 flowers formed: waterfall gently pours onto crown of the bouquet
+          aimWorldX = 0.0;
+          aimWorldY = 2.35;
+          aimWorldZ = 0.0;
+        }
+
+        const rxImp = aimWorldX * cyaw + aimWorldZ * syaw;
+        const rz1Imp = -aimWorldX * syaw + aimWorldZ * cyaw;
+        const ryImp = (aimWorldY - lookY) * cpitch - rz1Imp * spitch;
+        const rzImp = (aimWorldY - lookY) * spitch + rz1Imp * cpitch;
+        const impDepth = Math.max(0.8, camDist - rzImp);
+        const targetScreenX = cx + rxImp * (fov / impDepth);
+        const targetScreenY = cy - ryImp * (fov / impDepth);
+
+        if (!impactInit) {
+          smoothImpactX = targetScreenX;
+          smoothImpactY = targetScreenY;
+          impactInit = true;
+        } else {
+          smoothImpactX += (targetScreenX - smoothImpactX) * Math.min(1, dt * 4.5);
+          smoothImpactY += (targetScreenY - smoothImpactY) * Math.min(1, dt * 4.5);
+        }
+
+        // Clear to pitch-black night sky
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, width, height);
 
         ctx.font = `600 ${cellH}px "Cascadia Code", "Fira Code", Consolas, monospace`;
         ctx.textBaseline = 'top';
 
-        // 2. Draw Twinkling Starfield Background (with gentle parallax when rotating!)
+        // 3. Draw Twinkling Starry Sky Background (with subtle 3D parallax!)
         for (let i = 0; i < stars.length; i++) {
           const st = stars[i];
-          // Parallax wrap horizontally/vertically as the user orbits the 3D bouquet
-          let sx = ((st.u - activeYaw * 0.14 * st.depth) % 1 + 1) % 1;
-          let sy = ((st.v + cam.pitch * 0.12 * st.depth) % 1 + 1) % 1;
+          const sx = ((st.u - activeYaw * 0.14 * st.depth) % 1 + 1) % 1;
+          const sy = ((st.v + cam.pitch * 0.12 * st.depth) % 1 + 1) % 1;
 
           const colIdx = Math.floor(sx * cols);
           const rowIdx = Math.floor(sy * rows);
           if (colIdx < 0 || colIdx >= cols || rowIdx < 0 || rowIdx >= rows) continue;
-
-          // Keep stars cleanly behind the flowers & vase
           if (cBuf[rowIdx * cols + colIdx] > 0) continue;
 
           const twinkle = 0.28 + 0.72 * Math.pow(0.5 + 0.5 * Math.sin(simTime * st.speed + st.phase), 1.6);
@@ -905,46 +1158,43 @@
           else if (st.baseSize > 0.16) charIdx = 1;                   // ·
           else charIdx = 0;                                           // .
 
-          const rr = Math.floor(st.color[0] * bright);
-          const gg = Math.floor(st.color[1] * bright);
-          const bb = Math.floor(st.color[2] * bright);
-
-          ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
+          ctx.fillStyle = `rgb(${(st.color[0] * bright) | 0},${(st.color[1] * bright) | 0},${(st.color[2] * bright) | 0})`;
           ctx.fillText(STAR_CHARS[charIdx], colIdx * cellW, rowIdx * cellH);
         }
 
-        // 3. Draw Focused Luminous Central ASCII Waterfall Plume (just like the reference image!)
-        // Pours gracefully from top center down onto the active growing/blooming edge of the flowers!
+        // 4. Draw Focused Luminous Pouring ASCII Waterfall Stream
+        const streamReach = clamp(buildTime / 0.95, 0, 1);
+        const allDone = activeFlowers >= flowerMeshes.length - 0.02;
         const streamBottomY = clamp(
-          streamReach < 1.0 ? impactScreenY * streamReach : impactScreenY + cellH * 2.5,
+          streamReach < 1.0 ? smoothImpactY * streamReach : smoothImpactY + cellH * 2.0,
           0,
           height
         );
         const streamEndRow = Math.min(rows - 1, Math.floor(streamBottomY / cellH));
-        const streamIntensity = sculptProgress < 1.0 ? 1.0 : 0.72; // Stays gently pouring like a living fountain of light!
+        const streamIntensity = allDone ? 0.68 : 1.0;
+        const topCol = cx / cellW;
+        const bottomCol = smoothImpactX / cellW;
 
         for (let r = 0; r <= streamEndRow; r++) {
           const frac = r / Math.max(1, streamEndRow);
-          // Graceful S-curve ribbon sway as the ASCII stream pours downward
+          // Graceful curved waterfall pouring from top center toward the active growing flower!
+          const curveCol = topCol + (bottomCol - topCol) * Math.pow(frac, 1.45);
           const ribbonSway =
-            Math.sin(r * 0.085 - simTime * 2.4) * (1.8 + 2.2 * frac) +
-            Math.sin(r * 0.19 - simTime * 4.2) * 0.85;
-          const centerCol = cx / cellW + ribbonSway;
+            Math.sin(r * 0.085 - simTime * 2.5) * (1.6 + 2.0 * frac) +
+            Math.sin(r * 0.19 - simTime * 4.4) * 0.8;
+          const centerCol = curveCol + ribbonSway;
 
-          // Slender mist ribbon: narrow at top, gently widening into a soft mist near impact
-          const halfWidth = (1.6 + 3.2 * Math.pow(frac, 1.35)) * clamp(cam.zoom, 0.65, 1.45);
+          const halfWidth = (1.5 + 3.0 * Math.pow(frac, 1.35)) * clamp(cam.zoom, 0.65, 1.45);
           const cMin = Math.max(0, Math.floor(centerCol - halfWidth - 1));
           const cMax = Math.min(cols - 1, Math.ceil(centerCol + halfWidth + 1));
 
           for (let c = cMin; c <= cMax; c++) {
             const idx = r * cols + c;
-            // Let already-materialized dense flower petals stay in front
             if (cBuf[idx] > 0 && flashBuf[idx] < 0.35) continue;
 
             const dist = Math.abs(c - centerCol) / Math.max(0.5, halfWidth);
             if (dist > 1.05) continue;
 
-            // Flowing liquid density waves moving downward fast!
             const flow1 = Math.sin(r * 0.42 - simTime * 11.5 + c * 0.55);
             const flow2 = Math.cos(r * 0.25 - simTime * 7.8 - c * 0.82);
             const filament = 0.5 + 0.5 * (flow1 * 0.6 + flow2 * 0.4);
@@ -956,7 +1206,6 @@
             const density = radialFalloff * (0.28 + 0.72 * filament) * topFade * impactBoost * streamIntensity;
             if (density < 0.10) continue;
 
-            // Animated falling ASCII characters inside the stream
             const charSeed = Math.floor(r * 2.3 - simTime * 18.0 + c * 5.7 + filament * 6.0);
             const chIdx = Math.min(
               WATERFALL_CHARS.length - 1,
@@ -964,7 +1213,6 @@
             );
             const ch = WATERFALL_CHARS[Math.min(WATERFALL_CHARS.length - 1, chIdx)];
 
-            // Ethereal deep-indigo -> luminous cyan -> silvery-white core (matches reference image!)
             const coreGlow = Math.pow(density, 1.5);
             const rr = clamp(32 * density + 165 * coreGlow, 0, 255);
             const gg = clamp(88 * density + 175 * coreGlow, 0, 255);
@@ -975,7 +1223,7 @@
           }
         }
 
-        // Delicate mist droplets splashing outward where the waterfall touches the forming flower
+        // Sparkling ASCII mist droplets where the waterfall lands on the active flower
         for (let i = 0; i < splashDrops.length; i++) {
           const d = splashDrops[i];
           d.life += dt / d.maxLife;
@@ -986,15 +1234,15 @@
           }
           if (streamReach < 0.95) continue;
 
-          const spread = d.life * (26 + 34 * d.speed) * clamp(cam.zoom, 0.6, 1.6);
-          const px = cx + Math.cos(d.angle) * spread;
-          const py = impactScreenY - Math.sin(d.life * Math.PI) * 18 + d.life * 28 + d.yOff * 24;
+          const spread = d.life * (24 + 34 * d.speed) * clamp(cam.zoom, 0.6, 1.6);
+          const px = smoothImpactX + Math.cos(d.angle) * spread;
+          const py = smoothImpactY - Math.sin(d.life * Math.PI) * 18 + d.life * 28 + d.yOff * 24;
           const c = Math.floor(px / cellW);
           const r = Math.floor(py / cellH);
           if (c < 0 || c >= cols || r < 0 || r >= rows) continue;
           if (cBuf[r * cols + c] > 0) continue;
 
-          const fade = Math.sin(d.life * Math.PI) * (sculptProgress < 1.0 ? 0.9 : 0.55);
+          const fade = Math.sin(d.life * Math.PI) * (allDone ? 0.52 : 0.9);
           if (fade < 0.1) continue;
 
           const ch = d.life < 0.45 ? '*' : (d.life < 0.75 ? ':' : '.');
@@ -1002,7 +1250,7 @@
           ctx.fillText(ch, c * cellW, r * cellH);
         }
 
-        // 4. Draw the 3D Vase + Tulips & Lilies Bouquet
+        // 5. Draw Vase + Bouquet (Tulips & Lilies)
         for (let r = 0; r < rows; r++) {
           const yPos = r * cellH;
           const rowOff = r * cols;
@@ -1022,7 +1270,7 @@
           }
         }
 
-        // 5. Soft luminous bloom pass
+        // 6. Soft cinematic bloom glow pass
         glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
         glowCtx.drawImage(canvas, 0, 0, glowCanvas.width, glowCanvas.height);
         ctx.save();
@@ -1034,7 +1282,7 @@
       }
 
       // -------------------------------------------------------------
-      // INTERACTIVE 3D ROTATION (DRAG) & ZOOM (WHEEL / PINCH)
+      // INTERACTIVE 3D ROTATION (DRAG) & ZOOM (WHEEL / PINCH / +/-)
       // -------------------------------------------------------------
       canvas.addEventListener('pointerdown', (e) => {
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1059,6 +1307,7 @@
           const pts = Array.from(activePointers.values());
           const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           if (lastPinchDist > 0) {
+            cam.userZoomed = true;
             cam.targetZoom = clamp(cam.targetZoom * (dist / lastPinchDist), 0.35, 2.4);
           }
           lastPinchDist = dist;
@@ -1085,19 +1334,29 @@
       canvas.addEventListener('pointerup', endPointer);
       canvas.addEventListener('pointercancel', endPointer);
 
-      // Mouse wheel to zoom in / zoom out (alejar y acercar la flor)
       canvas.addEventListener('wheel', (e) => {
         e.preventDefault();
+        cam.userZoomed = true;
         const factor = e.deltaY > 0 ? 0.91 : 1.10;
         cam.targetZoom = clamp(cam.targetZoom * factor, 0.35, 2.4);
       }, { passive: false });
 
-      // Double-click or 'R' replays the waterfall formation from scratch
-      canvas.addEventListener('dblclick', () => { buildTime = 0; });
+      function replayAnimation() {
+        buildTime = 0;
+        impactInit = false;
+        cam.userZoomed = false;
+      }
+
+      canvas.addEventListener('dblclick', replayAnimation);
       window.addEventListener('keydown', (e) => {
-        if (e.key.toLowerCase() === 'r') buildTime = 0;
-        else if (e.key === '+' || e.key === '=') cam.targetZoom = clamp(cam.targetZoom * 1.12, 0.35, 2.4);
-        else if (e.key === '-' || e.key === '_') cam.targetZoom = clamp(cam.targetZoom * 0.89, 0.35, 2.4);
+        if (e.key.toLowerCase() === 'r') replayAnimation();
+        else if (e.key === '+' || e.key === '=') {
+          cam.userZoomed = true;
+          cam.targetZoom = clamp(cam.targetZoom * 1.12, 0.35, 2.4);
+        } else if (e.key === '-' || e.key === '_') {
+          cam.userZoomed = true;
+          cam.targetZoom = clamp(cam.targetZoom * 0.89, 0.35, 2.4);
+        }
       });
 
       window.addEventListener('resize', resize);
