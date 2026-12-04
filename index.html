@@ -60,6 +60,9 @@
       let rows = 0;
       let cellW = 6;
       let cellH = 10;
+      let isMobile = false;
+      let dprCurrent = 1;
+      let glyphFont = '';
 
       let zBuf = new Float32Array(0);
       let rBuf = new Uint8Array(0);
@@ -308,10 +311,10 @@
       }
 
       // Prebuild the 4 pot meshes on an identical vertex topology so we can morph smoothly in real time!
-      const POT_Y_STEPS = 50;
-      const POT_A_STEPS = 56;
-      const POT_DISC_RINGS = 7;
-      const POT_DISC_ANGLES = 28;
+      const POT_Y_STEPS = 60;
+      const POT_A_STEPS = 66;
+      const POT_DISC_RINGS = 8;
+      const POT_DISC_ANGLES = 32;
 
       function buildPotTemplate(typeIdx) {
         const verts = [];
@@ -416,8 +419,8 @@
           );
         }
 
-        const uSteps = Math.round(36 * detail);
-        const vSteps = Math.round(22 * detail);
+        const uSteps = Math.round(42 * detail);
+        const vSteps = Math.round(26 * detail);
 
         function tulipPetalPos(u, v, theta0, isOuter, bloomDelta) {
           const H = 1.56;
@@ -554,8 +557,8 @@
           );
         }
 
-        const uSteps = Math.round(40 * detail);
-        const vSteps = Math.round(22 * detail);
+        const uSteps = Math.round(46 * detail);
+        const vSteps = Math.round(26 * detail);
 
         function lilyPetalPos(u, v, theta0, isOuter, bloomDelta) {
           const open = 1.0 + bloomDelta * 0.18;
@@ -859,17 +862,31 @@
       }
 
       function resize() {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // Use up to 3x DPR on mobile Retina/AMOLED screens so micro-ASCII stays razor sharp!
+        const rawDpr = window.devicePixelRatio || 1;
         width = window.innerWidth;
         height = window.innerHeight;
-        canvas.width = Math.floor(width * dpr);
-        canvas.height = Math.floor(height * dpr);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        isMobile = width < 768;
+        dprCurrent = Math.min(rawDpr, isMobile ? 3 : 2);
 
-        cellH = width < 720 ? 9 : 10;
-        cellW = Math.max(5, Math.round(cellH * 0.62));
+        canvas.width = Math.floor(width * dprCurrent);
+        canvas.height = Math.floor(height * dprCurrent);
+        ctx.setTransform(dprCurrent, 0, 0, dprCurrent, 0, 0);
+
+        // Adaptive HD ASCII cell sizing: guarantee ~115-125 crisp columns even on 360-430px phones!
+        if (isMobile) {
+          cellW = clamp(width / 118, 2.8, 5.2);
+          cellH = cellW / 0.58;
+        } else {
+          cellH = clamp(Math.round(Math.min(width, height) / 86), 8, 10);
+          cellW = cellH * 0.60;
+        }
+
         cols = Math.ceil(width / cellW);
         rows = Math.ceil(height / cellH);
+
+        const weight = isMobile ? '700' : '600';
+        glyphFont = `${weight} ${cellH.toFixed(2)}px "SF Mono", Menlo, "Roboto Mono", "Cascadia Code", Consolas, monospace`;
 
         const size = cols * rows;
         zBuf = new Float32Array(size);
@@ -1178,9 +1195,10 @@
 
         const camDist = 10.2 / cam.zoom;
         const lookY = -0.04;
-        const fov = Math.min(width, height) * 1.14;
+        const isPortrait = height > width * 1.15;
+        const fov = isPortrait ? width * 1.46 : Math.min(width, height) * 1.14;
         const cx = width * 0.5;
-        const cy = height * 0.54;
+        const cy = height * (isPortrait ? 0.53 : 0.54);
 
         const cyaw = Math.cos(activeYaw), syaw = Math.sin(activeYaw);
         const cpitch = Math.cos(cam.pitch), spitch = Math.sin(cam.pitch);
@@ -1246,7 +1264,7 @@
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, width, height);
 
-        ctx.font = `600 ${cellH}px "Cascadia Code", "Fira Code", Consolas, monospace`;
+        ctx.font = glyphFont;
         ctx.textBaseline = 'top';
 
         // 3. Draw Twinkling Starry Sky Background (with 3D parallax)
@@ -1381,13 +1399,13 @@
           }
         }
 
-        // 6. Soft cinematic bloom glow pass
+        // 6. Soft cinematic bloom glow pass (tighter & cleaner on mobile so tiny glyphs stay crisp!)
         glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
         glowCtx.drawImage(canvas, 0, 0, glowCanvas.width, glowCanvas.height);
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.44;
-        ctx.filter = 'blur(5px)';
+        ctx.globalAlpha = isMobile ? 0.28 : 0.44;
+        ctx.filter = isMobile ? 'blur(2.5px)' : 'blur(5px)';
         ctx.drawImage(glowCanvas, 0, 0, width, height);
         ctx.restore();
       }
